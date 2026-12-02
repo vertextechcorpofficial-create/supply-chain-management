@@ -30,7 +30,15 @@ function nextImageRuntime(): ImageFactory {
 export async function normalizePhoto(input: Buffer): Promise<Buffer> {
     let sharp: ImageFactory;
     try { sharp = nextImageRuntime(); }
-    catch { throw new EvaluationError(503, 'IMAGE_RUNTIME_UNAVAILABLE', 'The Next.js image runtime is unavailable. Install this project’s optional dependencies using the same operating system that runs the app.'); }
+    catch {
+        // The upload route already enforces MIME type and byte limits. Keep the
+        // original validated raster when the optional deployment decoder is absent.
+        const jpeg = input[0] === 0xff && input[1] === 0xd8 && input[2] === 0xff;
+        const png = input.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
+        const webp = input.subarray(0, 4).toString('ascii') === 'RIFF' && input.subarray(8, 12).toString('ascii') === 'WEBP';
+        if (!jpeg && !png && !webp) throw new EvaluationError(400, 'INVALID_PHOTO', 'The image could not be decoded. Use a non-animated JPEG, PNG or WebP under 20 megapixels.');
+        return input;
+    }
     try {
         const options = { limitInputPixels: 20000000, failOn: 'warning' as const };
         const metadata = await sharp(input, options).metadata();

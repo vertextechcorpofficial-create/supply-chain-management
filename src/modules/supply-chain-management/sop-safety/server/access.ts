@@ -48,7 +48,7 @@ export async function authorizeSop(req: { cookies: { get(name: string): { value:
     const session = await fetchSop('/auth/me');
     if ([401, 404].includes(session.status)) throw new SopAccessError(401, 'Session rejected by Dummy backend.');
     if (session.status === 403) throw new SopAccessError(403, 'Session access denied.');
-    if (!session.ok) throw new SopAccessError(503, 'Session verification unavailable.');
+    if (!session.ok) throw new SopAccessError(503, `Session verification unavailable (upstream status ${session.status}).`);
     const claims = decodeJwtPayload(token);
     if (!claims || typeof claims.exp !== 'number' || claims.exp * 1000 <= Date.now()) throw new SopAccessError(401, 'Please sign in again.');
     let roles: SopRole[] = [...sopRoles];
