@@ -37,6 +37,10 @@ export default function DeliveryPickingModule() {
     const [globalCounts, setGlobalCounts] = useState<Record<string, number>>({});
 
     const [errorStatus, setErrorStatus] = useState<number | null>(null);
+    const [branchesLoading, setBranchesLoading] = useState(true);
+    const [branchError, setBranchError] = useState(false);
+    const [branchReloadKey, setBranchReloadKey] = useState(0);
+    const [dataReloadKey, setDataReloadKey] = useState(0);
 
     // --- UI STATE ---
     const [isManagePickersOpen, setIsManagePickersOpen] = useState(false);
@@ -52,21 +56,72 @@ export default function DeliveryPickingModule() {
     const [totalPages, setTotalPages] = useState(0);
     const [totalElements, setTotalElements] = useState(0);
 
+    const retryBranches = useCallback(() => {
+        setBranchesLoading(true);
+        setBranchError(false);
+        setBranchReloadKey(prev => prev + 1);
+    }, []);
+
+    const retryData = useCallback(() => {
+        setLoading(true);
+        setErrorStatus(null);
+        setDataReloadKey(prev => prev + 1);
+    }, []);
+
     // INITIALIZE BRANCHES ONCE ON MOUNT (Optimization)
     useEffect(() => {
-        const loadBranches = async () => {
-            const activeBranches = await fetchActiveBranches();
-            if (activeBranches) {
-                setBranches(activeBranches);
-                if (activeBranches.length > 0) {
-                    setSelectedBranchId(prev => prev !== undefined ? prev : activeBranches[0].id);
+        const controller = new AbortController();
+        const isManualRefresh = branchReloadKey > 0;
+
+        const timer = setTimeout(() => {
+            const run = async () => {
+                const attemptFetch = async (attempt: number): Promise<void> => {
+                    try {
+                        const activeBranches = await fetchActiveBranches(controller.signal, isManualRefresh);
+                        if (controller.signal.aborted) return;
+
+                        if (activeBranches) {
+                            setBranches(activeBranches);
+                            if (activeBranches.length > 0) {
+                                setSelectedBranchId(prev => prev !== undefined ? prev : activeBranches[0].id);
+                            } else {
+                                setLoading(false);
+                            }
+                        } else {
+                            setBranches([]);
+                            setErrorStatus(401);
+                            setLoading(false);
+                        }
+                    } catch (error) {
+                        if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
+                        const status = (error as { status?: number })?.status;
+                        const maxRetries = status === 429 ? 2 : 1;
+                        if (attempt < maxRetries) {
+                            const delay = status === 429 ? (attempt === 0 ? 1200 : 2500) : 350;
+                            await new Promise(resolve => setTimeout(resolve, delay));
+                            if (controller.signal.aborted) return;
+                            return attemptFetch(attempt + 1);
+                        }
+                        setBranches([]);
+                        setBranchError(true);
+                        setLoading(false);
+                    }
+                };
+
+                await attemptFetch(0);
+                if (!controller.signal.aborted) {
+                    setBranchesLoading(false);
                 }
-            } else {
-                setBranches([]);
-            }
+            };
+
+            void run();
+        }, isManualRefresh ? 0 : 150);
+
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
         };
-        loadBranches();
-    }, []);
+    }, [branchReloadKey]);
 
     // DEBOUNCE SEARCH
     useEffect(() => {
@@ -77,54 +132,84 @@ export default function DeliveryPickingModule() {
         return () => clearTimeout(handler);
     }, [searchQuery]);
 
-    const loadSummary = useCallback(async () => {
-        const summary = await fetchConsolidatorSummary(selectedBranchId);
-        if (summary) setGlobalCounts(summary as Record<string, number>);
-    }, [selectedBranchId]);
-
-    const loadTableData = useCallback(async () => {
+    useEffect(() => {
         if (!selectedBranchId) return;
 
-        setLoading(true);
-        setErrorStatus(null);
+        const controller = new AbortController();
+        const isManualRefresh = dataReloadKey > 0;
 
-        try {
-            const response = await fetchConsolidators(
-                selectedBranchId,
-                currentPage,
-                50,
-                statusFilter,
-                debouncedSearch
-            );
-
-            if (!response) {
-                setErrorStatus(401);
-                setData([]);
-                setTotalPages(0);
-                setTotalElements(0);
-                return;
+        const runSummary = async () => {
+            try {
+                const summary = await fetchConsolidatorSummary(selectedBranchId, controller.signal, isManualRefresh);
+                if (controller.signal.aborted) return;
+                if (summary) setGlobalCounts(summary as Record<string, number>);
+            } catch (error) {
+                if (error instanceof Error && error.name === "AbortError") return;
             }
+        };
 
-            setData(response.content || []);
-            setTotalPages(response.totalPages || 0);
-            setTotalElements(response.totalElements || 0);
+        const runTable = async () => {
+            await Promise.resolve();
+            if (controller.signal.aborted) return;
 
-        } catch (error) {
-            console.error("VOS: Failed to load consolidators:", error);
-            setErrorStatus(500);
-            setTotalPages(0);
-            setTotalElements(0);
-        } finally {
-            setLoading(false);
-        }
-    }, [currentPage, statusFilter, debouncedSearch, selectedBranchId]);
+            setLoading(true);
+            setErrorStatus(null);
 
-    useEffect(() => {
-        if (selectedBranchId) {
-            loadSummary();
-            loadTableData();
-        }
-    }, [loadTableData, loadSummary, selectedBranchId]);
+            const attemptFetch = async (attempt: number): Promise<void> => {
+                try {
+                    const response = await fetchConsolidators(
+                        selectedBranchId,
+                        currentPage,
+                        50,
+                        statusFilter,
+                        debouncedSearch,
+                        controller.signal,
+                        isManualRefresh
+                    );
+
+                    if (controller.signal.aborted) return;
+
+                    if (!response) {
+                        setErrorStatus(401);
+                        setData([]);
+                        setTotalPages(0);
+                        setTotalElements(0);
+                        return;
+                    }
+
+                    setData(response.content || []);
+                    setTotalPages(response.totalPages || 0);
+                    setTotalElements(response.totalElements || 0);
+
+                } catch (error) {
+                    if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
+                    const status = (error as { status?: number })?.status;
+                    const maxRetries = status === 429 ? 2 : 1;
+                    if (attempt < maxRetries) {
+                        const delay = status === 429 ? (attempt === 0 ? 1200 : 2500) : 350;
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        if (controller.signal.aborted) return;
+                        return attemptFetch(attempt + 1);
+                    }
+                    setErrorStatus(status ?? 500);
+                    setTotalPages(0);
+                    setTotalElements(0);
+                }
+            };
+
+            await attemptFetch(0);
+            if (!controller.signal.aborted) {
+                setLoading(false);
+            }
+        };
+
+        void runSummary();
+        void runTable();
+
+        return () => {
+            controller.abort();
+        };
+    }, [currentPage, statusFilter, debouncedSearch, selectedBranchId, dataReloadKey]);
 
     const handleStatusChange = (newStatus: string) => {
         setStatusFilter(newStatus);
@@ -152,7 +237,7 @@ export default function DeliveryPickingModule() {
                                 branches={branches}
                                 selectedBranchId={selectedBranchId}
                                 onBranchChange={setSelectedBranchId}
-                                isLoading={loading}
+                                isLoading={branchesLoading || loading}
                             />
                         </div>
                     </div>
@@ -210,8 +295,7 @@ export default function DeliveryPickingModule() {
                                             branchId={selectedBranchId}
                                             onSuccess={() => {
                                                 setIsCreateModalOpen(false);
-                                                loadTableData();
-                                                loadSummary();
+                                                retryData();
                                             }}
                                         />
                                     </div>
@@ -234,10 +318,54 @@ export default function DeliveryPickingModule() {
             {/* --- MAIN DATA GRID --- */}
             <Card className="border-border/30 shadow-[0_16px_40px_-12px_rgba(0,0,0,0.1)] sm:shadow-[0_32px_64px_-12px_rgba(0,0,0,0.2)] overflow-hidden bg-card/20 backdrop-blur-sm transition-all rounded-xl sm:rounded-[2rem] animate-in fade-in slide-in-from-bottom-8 duration-1000 delay-300">
                 <CardContent className="p-0">
-                    {!selectedBranchId ? (
+                    {branchError ? (
+                        <div className="flex flex-col items-center justify-center py-32 sm:py-64 px-4 text-center space-y-4">
+                            <Building2 className="h-10 w-10 sm:h-12 sm:w-12 text-destructive/70" />
+                            <p className="text-xs sm:text-sm text-muted-foreground font-black uppercase tracking-widest">Failed to Load Branches</p>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                className="gap-2 font-black uppercase text-[10px] tracking-widest rounded-xl"
+                                onClick={retryBranches}
+                            >
+                                <RefreshCw className="h-3.5 w-3.5" />
+                                Retry
+                            </Button>
+                        </div>
+                    ) : branchesLoading || (loading && !selectedBranchId) ? (
+                        <div className="flex flex-col items-center justify-center py-32 sm:py-64 space-y-6 sm:space-y-8 px-4">
+                            <div className="relative">
+                                <div className="absolute inset-0 bg-primary/20 blur-[40px] sm:blur-[60px] rounded-full animate-pulse" />
+                                <div className="relative p-4 sm:p-6 bg-card rounded-2xl sm:rounded-3xl border border-border/50 shadow-xl sm:shadow-2xl">
+                                    <Loader2 className="h-8 w-8 sm:h-12 sm:w-12 animate-spin text-primary"/>
+                                </div>
+                            </div>
+                            <div className="text-center space-y-2">
+                                <p className="text-base sm:text-lg font-black uppercase tracking-[0.2em] sm:tracking-[0.4em] text-foreground italic">Syncing Terminal</p>
+                                <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 text-[9px] sm:text-[10px] text-muted-foreground font-mono opacity-50 uppercase tracking-widest">
+                                    <RefreshCw className="h-2.5 w-2.5 sm:h-3 sm:w-3 animate-spin-reverse shrink-0" />
+                                    <span>Establishing Secure Tunnel to VOS-SCM</span>
+                                </div>
+                            </div>
+                        </div>
+                    ) : !selectedBranchId ? (
                         <div className="flex flex-col items-center justify-center py-32 sm:py-64 px-4 text-center">
                             <Building2 className="h-10 w-10 sm:h-12 sm:w-12 text-muted-foreground mb-4 animate-bounce" />
                             <p className="text-xs sm:text-sm text-muted-foreground font-black uppercase tracking-widest">Select Branch to Stream Data</p>
+                        </div>
+                    ) : errorStatus && errorStatus !== 401 ? (
+                        <div className="flex flex-col items-center justify-center py-32 sm:py-64 px-4 text-center space-y-4">
+                            <RefreshCw className="h-10 w-10 sm:h-12 sm:w-12 text-destructive/70" />
+                            <p className="text-xs sm:text-sm text-muted-foreground font-black uppercase tracking-widest">Failed to Load Consolidation Data</p>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                className="gap-2 font-black uppercase text-[10px] tracking-widest rounded-xl"
+                                onClick={retryData}
+                            >
+                                <RefreshCw className="h-3.5 w-3.5" />
+                                Retry
+                            </Button>
                         </div>
                     ) : loading ? (
                         <div className="flex flex-col items-center justify-center py-32 sm:py-64 space-y-6 sm:space-y-8 px-4">

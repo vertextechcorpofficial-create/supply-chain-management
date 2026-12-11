@@ -21,16 +21,25 @@ async function handleResponse<T>(response: Response): Promise<T | null> {
     }
 }
 
-export const fetchActiveBranches = async (): Promise<BranchDto[]> => {
+const createHttpError = (message: string, status: number): Error & { status: number } =>
+    Object.assign(new Error(message), { status });
+
+export const fetchActiveBranches = async (
+    signal?: AbortSignal,
+    fresh = false
+): Promise<BranchDto[]> => {
     try {
         const url = new URL("/api/scm/warehouse-management/consolidation/branches", window.location.origin);
-        url.searchParams.set("_t", Date.now().toString());
-        const response = await fetch(url.toString(), { headers: HEADERS, cache: "no-store" });
-        const data = await handleResponse<BranchDto[]>(response);
+        if (fresh) url.searchParams.set("fresh", "1");
+        const response = await fetch(url.toString(), { headers: HEADERS, cache: "no-store", signal });
+        if (!response.ok) {
+            throw createHttpError(`Branch fetch failed: ${response.status}`, response.status);
+        }
+        const data = await response.json();
         return Array.isArray(data) ? data : [];
     } catch (error) {
-        console.error("Branch Fetch Error:", error);
-        return [];
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        throw error;
     }
 };
 
@@ -147,7 +156,9 @@ export const fetchConsolidators = async (
     page = 0,
     size = 50,
     status = "All",
-    search = ""
+    search = "",
+    signal?: AbortSignal,
+    fresh = false
 ): Promise<PaginatedConsolidators> => {
     if (branchId === undefined || branchId === null) {
         return { content: [], totalPages: 0, totalElements: 0, number: 0 };
@@ -160,22 +171,25 @@ export const fetchConsolidators = async (
         params.set("page", page.toString());
         params.set("size", size.toString());
         params.set("status", status);
-        params.set("_t", Date.now().toString());
         if (search.trim()) {
             params.set("search", search.trim());
+        }
+        if (fresh) {
+            params.set("fresh", "1");
         }
 
         const response = await fetch(url.toString(), {
             method: "GET",
             headers: HEADERS,
-            cache: "no-store"
+            cache: "no-store",
+            signal,
         });
 
-        const data = await handleResponse<unknown>(response);
-
-        if (!data) {
-            return { content: [], totalPages: 0, totalElements: 0, number: 0 };
+        if (!response.ok) {
+            throw createHttpError(`Consolidator fetch failed: ${response.status}`, response.status);
         }
+
+        const data = await response.json();
 
         const d = data as { content?: DeliveryConsolidatorDto[]; page?: { totalPages?: number; totalElements?: number; number?: number }; totalPages?: number; totalElements?: number; number?: number };
         return {
@@ -186,8 +200,7 @@ export const fetchConsolidators = async (
         };
 
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : "Unknown error";
-        console.error("Consolidator Fetch Error:", message);
-        return { content: [], totalPages: 0, totalElements: 0, number: 0 };
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        throw error;
     }
 };

@@ -4,15 +4,24 @@ const getHeaders = () => ({
     "Content-Type": "application/json",
 });
 
-export const fetchActiveBranches = async (): Promise<BranchDto[]> => {
+const createHttpError = (message: string, status: number): Error & { status: number } =>
+    Object.assign(new Error(message), { status });
+
+export const fetchActiveBranches = async (
+    signal?: AbortSignal,
+    fresh = false
+): Promise<BranchDto[]> => {
     try {
-        const url = `/api/scm/warehouse-management/consolidation/branches?_t=${Date.now()}`;
-        const response = await fetch(url, { headers: getHeaders(), cache: "no-store" });
-        if (!response.ok) return [];
-        return await response.json();
+        const url = `/api/scm/warehouse-management/consolidation/branches${fresh ? "?fresh=1" : ""}`;
+        const response = await fetch(url, { headers: getHeaders(), cache: "no-store", signal });
+        if (!response.ok) {
+            throw createHttpError(`Branch fetch failed: ${response.status}`, response.status);
+        }
+        const data = await response.json();
+        return Array.isArray(data) ? data : [];
     } catch (error) {
-        console.error("Branch Fetch Error:", error);
-        return [];
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        throw error;
     }
 };
 
@@ -21,7 +30,9 @@ export const fetchConsolidators = async (
     page: number = 0,
     size: number = 50,
     status: string = "Picked",
-    search: string = ""
+    search: string = "",
+    signal?: AbortSignal,
+    fresh = false
 ): Promise<PaginatedPickingBatches | null> => {
     if (!branchId) return null;
 
@@ -31,15 +42,17 @@ export const fetchConsolidators = async (
             page: page.toString(),
             size: size.toString(),
             status: status,
-            _t: Date.now().toString()
         });
 
         if (search.trim()) params.append("search", search.trim());
+        if (fresh) params.append("fresh", "1");
 
         const url = `/api/scm/warehouse-management/consolidation/delivery-picking?${params.toString()}`;
-        const response = await fetch(url, { headers: getHeaders(), cache: "no-store" });
+        const response = await fetch(url, { headers: getHeaders(), cache: "no-store", signal });
 
-        if (!response.ok) return null;
+        if (!response.ok) {
+            throw createHttpError(`Batch fetch failed: ${response.status}`, response.status);
+        }
         const data = await response.json();
 
         const content = Array.isArray(data) ? data : (data.content || []);
@@ -51,8 +64,8 @@ export const fetchConsolidators = async (
             number: Number(data.number ?? 0)
         };
     } catch (error) {
-        console.error("Batch Fetch Error:", error);
-        return null;
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        throw error;
     }
 };
 

@@ -2,8 +2,9 @@
 
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Search, Loader2, PackageOpen, Keyboard } from "lucide-react";
+import { Search, Loader2, PackageOpen, Keyboard, RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { BranchSelector } from "../../consolidation/delivery-picking/components/BranchSelector";
 import ManualPickingExecutionModule from "./ManualPickingExecutionModule";
 import { BatchCard } from "./BatchCard";
@@ -13,6 +14,9 @@ export default function ManualPickerDashboardModule() {
     const {
         batches,
         loading,
+        branchesLoading,
+        branchError,
+        fetchError,
         searchQuery,
         branches,
         selectedBranchId,
@@ -22,6 +26,8 @@ export default function ManualPickerDashboardModule() {
         setSelectedBranchId,
         setActiveBatch,
         handleBatchCompletion,
+        retryBranches,
+        retryBatches,
     } = usePickerDashboard();
 
     if (activeBatch) {
@@ -53,7 +59,7 @@ export default function ManualPickerDashboardModule() {
                                 branches={branches}
                                 selectedBranchId={selectedBranchId}
                                 onBranchChange={setSelectedBranchId}
-                                isLoading={loading}
+                                isLoading={branchesLoading || loading}
                             />
                         </div>
                     </div>
@@ -86,10 +92,33 @@ export default function ManualPickerDashboardModule() {
                     className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
                 >
                     <AnimatePresence mode="popLayout">
-                        {!selectedBranchId ? (
+                        {branchError ? (
+                            <motion.div key="branch-error" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="col-span-full py-32 flex flex-col items-center justify-center gap-4 text-muted-foreground">
+                                <PackageOpen className="w-16 h-16 text-destructive/60" />
+                                <h3 className="font-black uppercase tracking-widest text-sm">Failed to Load Branches</h3>
+                                <Button variant="outline" size="sm" className="gap-2 font-black uppercase text-[10px] tracking-widest rounded-xl" onClick={retryBranches}>
+                                    <RefreshCw className="w-3.5 h-3.5" />
+                                    Retry
+                                </Button>
+                            </motion.div>
+                        ) : branchesLoading || (loading && !selectedBranchId) ? (
+                            <motion.div key="loading-branches" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="col-span-full py-32 flex flex-col items-center justify-center text-blue-500">
+                                <Loader2 className="w-12 h-12 animate-spin mb-4" />
+                                <h3 className="font-black uppercase tracking-widest text-sm">Loading Batches...</h3>
+                            </motion.div>
+                        ) : !selectedBranchId ? (
                             <motion.div key="empty-branch" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="col-span-full py-32 flex flex-col items-center justify-center text-muted-foreground/40">
                                 <PackageOpen className="w-20 h-20 mb-4" />
                                 <h3 className="font-black uppercase tracking-widest text-lg">Select Terminal</h3>
+                            </motion.div>
+                        ) : fetchError ? (
+                            <motion.div key="fetch-error" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="col-span-full py-32 flex flex-col items-center justify-center gap-4 text-muted-foreground">
+                                <RefreshCw className="w-14 h-14 text-destructive/60" />
+                                <h3 className="font-black uppercase tracking-widest text-sm">Failed to Load Picking Batches</h3>
+                                <Button variant="outline" size="sm" className="gap-2 font-black uppercase text-[10px] tracking-widest rounded-xl" onClick={retryBatches}>
+                                    <RefreshCw className="w-3.5 h-3.5" />
+                                    Retry
+                                </Button>
                             </motion.div>
                         ) : loading ? (
                             <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="col-span-full py-32 flex flex-col items-center justify-center text-blue-500">
