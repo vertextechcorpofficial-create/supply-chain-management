@@ -21,21 +21,33 @@ const getHeaders = () => {
 
 // --- 🏛️ BRANCH API CALLS ---
 
-export const fetchActiveBranches = async (): Promise<BranchDto[] | null> => {
+const createHttpError = (message: string, status: number): Error & { status: number } =>
+    Object.assign(new Error(message), { status });
+
+export const fetchActiveBranches = async (
+    signal?: AbortSignal,
+    fresh = false
+): Promise<BranchDto[] | null> => {
     try {
-        const url = `/api/scm/warehouse-management/consolidation/branches?_t=${Date.now()}`;
+        const params = new URLSearchParams();
+        if (fresh) params.set("fresh", "1");
+        const qs = params.toString();
+        const url = `/api/scm/warehouse-management/consolidation/branches${qs ? `?${qs}` : ""}`;
         const response = await fetch(url, {
             headers: getHeaders(),
-            cache: "no-store"
+            cache: "no-store",
+            signal,
         });
         if (response.status === 401) return null;
-        if (!response.ok) return [];
+        if (!response.ok) {
+            throw createHttpError(`Branch fetch failed: ${response.status}`, response.status);
+        }
 
         const data = await response.json();
         return Array.isArray(data) ? data : [];
     } catch (error) {
-        console.error("Branch Fetch Error:", error);
-        return [];
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        throw error;
     }
 };
 
@@ -46,7 +58,9 @@ export const fetchConsolidators = async (
     page = 0,
     size = 50,
     status = "All",
-    search = ""
+    search = "",
+    signal?: AbortSignal,
+    fresh = false
 ): Promise<PaginatedConsolidators | null> => {
 
     // 🛡️ FRONTEND GUARD: If no branchId, return empty immediately.
@@ -60,11 +74,13 @@ export const fetchConsolidators = async (
             page: page.toString(),
             size: size.toString(),
             status: status,
-            _t: Date.now().toString()
         });
 
         if (search && search.trim() !== "") {
             queryParams.append("search", search.trim());
+        }
+        if (fresh) {
+            queryParams.append("fresh", "1");
         }
 
         const url = `/api/scm/warehouse-management/consolidation/delivery-picking?${queryParams.toString()}`;
@@ -72,14 +88,14 @@ export const fetchConsolidators = async (
         const response = await fetch(url, {
             method: "GET",
             headers: getHeaders(),
-            cache: "no-store"
+            cache: "no-store",
+            signal,
         });
 
         if (response.status === 401) return null;
 
         if (!response.ok) {
-            console.error(`VOS ERROR: ${response.status}`);
-            return { content: [], totalPages: 0, totalElements: 0, number: 0 };
+            throw createHttpError(`Consolidator fetch failed: ${response.status}`, response.status);
         }
 
         const data = await response.json();
@@ -92,31 +108,38 @@ export const fetchConsolidators = async (
         };
 
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : "Unknown error";
-        console.error("Consolidator Fetch Error:", message);
-        return { content: [], totalPages: 0, totalElements: 0, number: 0 };
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        throw error;
     }
 };
 
-export const fetchConsolidatorSummary = async (branchId?: number): Promise<Record<string, number> | null> => {
+export const fetchConsolidatorSummary = async (
+    branchId?: number,
+    signal?: AbortSignal,
+    fresh = false
+): Promise<Record<string, number> | null> => {
     try {
         const queryParams = new URLSearchParams();
         if (branchId !== undefined && branchId !== null) {
             queryParams.append("branchId", branchId.toString());
         }
-        queryParams.append("_t", Date.now().toString());
+        if (fresh) {
+            queryParams.append("fresh", "1");
+        }
 
-        const url = `/api/scm/warehouse-management/consolidation/delivery-picking/summary?${queryParams.toString()}`;
+        const qs = queryParams.toString();
+        const url = `/api/scm/warehouse-management/consolidation/delivery-picking/summary${qs ? `?${qs}` : ""}`;
         const response = await fetch(url, {
             headers: getHeaders(),
-            cache: "no-store"
+            cache: "no-store",
+            signal,
         });
         if (response.status === 401) return null;
         if (!response.ok) return {};
 
         return await response.json();
-    } catch {
-        console.error("Summary Fetch Error");
+    } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") throw error;
         return {};
     }
 };
@@ -281,4 +304,4 @@ export const fetchDeliveryPickingPrintableDeliveryCopy = async (): Promise<boole
         console.error("Failed to fetch delivery picking setting:", error);
         return false;
     }
-};
+};

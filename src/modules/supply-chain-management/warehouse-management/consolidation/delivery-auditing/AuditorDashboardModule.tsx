@@ -2,8 +2,9 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Search, Loader2, ShieldCheck, PackageOpen } from "lucide-react";
+import { Search, Loader2, ShieldCheck, PackageOpen, RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 
 // Relative imports looking at the files we just created in this folder
 import { fetchConsolidators, fetchActiveBranches, completeAuditBatch } from "./providers/fetchProvider";
@@ -20,40 +21,129 @@ export default function AuditorDashboardModule() {
     const [branches, setBranches] = useState<BranchDto[]>([]);
     const [selectedBranchId, setSelectedBranchId] = useState<number | undefined>(undefined);
     const [activeBatch, setActiveBatch] = useState<ConsolidatorDto | null>(null);
+    const [branchesLoading, setBranchesLoading] = useState(true);
+    const [branchError, setBranchError] = useState(false);
+    const [fetchError, setFetchError] = useState(false);
+    const [branchReloadKey, setBranchReloadKey] = useState(0);
+    const [batchReloadKey, setBatchReloadKey] = useState(0);
 
     useEffect(() => {
         const handler = setTimeout(() => setDebouncedSearch(searchQuery), 500);
         return () => clearTimeout(handler);
     }, [searchQuery]);
 
+    const retryBranches = useCallback(() => {
+        setBranchesLoading(true);
+        setBranchError(false);
+        setBranchReloadKey(prev => prev + 1);
+    }, []);
+
+    const retryBatches = useCallback(() => {
+        setLoading(true);
+        setFetchError(false);
+        setBatchReloadKey(prev => prev + 1);
+    }, []);
+
     useEffect(() => {
-        const loadBranches = async () => {
-            const activeBranches = await fetchActiveBranches();
-            setBranches(activeBranches);
-            if (activeBranches.length > 0 && !selectedBranchId) {
-                setSelectedBranchId(activeBranches[0].id);
+        const controller = new AbortController();
+        const isManualRefresh = branchReloadKey > 0;
+
+        const timer = setTimeout(() => {
+            const run = async () => {
+                const attemptFetch = async (attempt: number): Promise<void> => {
+                    try {
+                        const activeBranches = await fetchActiveBranches(controller.signal, isManualRefresh);
+                        if (controller.signal.aborted) return;
+
+                        setBranches(activeBranches);
+                        if (activeBranches.length > 0) {
+                            setSelectedBranchId(prev => prev !== undefined ? prev : activeBranches[0].id);
+                        } else {
+                            setLoading(false);
+                        }
+                    } catch (error) {
+                        if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
+                        const status = (error as { status?: number })?.status;
+                        const maxRetries = status === 429 ? 2 : 1;
+                        if (attempt < maxRetries) {
+                            const delay = status === 429 ? (attempt === 0 ? 1200 : 2500) : 350;
+                            await new Promise(resolve => setTimeout(resolve, delay));
+                            if (controller.signal.aborted) return;
+                            return attemptFetch(attempt + 1);
+                        }
+                        setBranches([]);
+                        setBranchError(true);
+                        setLoading(false);
+                    }
+                };
+
+                await attemptFetch(0);
+                if (!controller.signal.aborted) {
+                    setBranchesLoading(false);
+                }
+            };
+
+            void run();
+        }, isManualRefresh ? 0 : 150);
+
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [branchReloadKey]);
+
+    useEffect(() => {
+        if (!selectedBranchId) return;
+
+        const controller = new AbortController();
+        const isManualRefresh = batchReloadKey > 0;
+
+        const run = async () => {
+            await Promise.resolve();
+            if (controller.signal.aborted) return;
+
+            setLoading(true);
+            setFetchError(false);
+
+            const attemptFetch = async (attempt: number): Promise<void> => {
+                try {
+                    // Asks for "Picked" status
+                    const response = await fetchConsolidators(
+                        selectedBranchId,
+                        0,
+                        50,
+                        "Picked",
+                        debouncedSearch,
+                        controller.signal,
+                        isManualRefresh
+                    );
+                    if (controller.signal.aborted) return;
+                    setBatches(response?.content || []);
+                } catch (error) {
+                    if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
+                    const status = (error as { status?: number })?.status;
+                    const maxRetries = status === 429 ? 2 : 1;
+                    if (attempt < maxRetries) {
+                        const delay = status === 429 ? (attempt === 0 ? 1200 : 2500) : 350;
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        if (controller.signal.aborted) return;
+                        return attemptFetch(attempt + 1);
+                    }
+                    setFetchError(true);
+                }
+            };
+
+            await attemptFetch(0);
+            if (!controller.signal.aborted) {
+                setLoading(false);
             }
         };
-        loadBranches();
-    }, [selectedBranchId]);
 
-    const loadBatches = useCallback(async () => {
-        if (!selectedBranchId) return;
-        setLoading(true);
-        try {
-            // Asks for "Picked" status
-            const response = await fetchConsolidators(selectedBranchId, 0, 50, "Picked", debouncedSearch);
-            setBatches(response?.content || []);
-        } catch {
-            console.error("Failed to load audit batches");
-        } finally {
-            setLoading(false);
-        }
-    }, [selectedBranchId, debouncedSearch]);
-
-    useEffect(() => {
-        loadBatches();
-    }, [loadBatches]);
+        void run();
+        return () => {
+            controller.abort();
+        };
+    }, [selectedBranchId, debouncedSearch, batchReloadKey]);
 
     if (activeBatch) {
         return (
@@ -61,13 +151,13 @@ export default function AuditorDashboardModule() {
                 batch={activeBatch}
                 onClose={() => {
                     setActiveBatch(null);
-                    loadBatches(); // Refresh list whenever the modal closes (Repick or Back)
+                    retryBatches(); // Refresh list whenever the modal closes (Repick or Back)
                 }}
                 onAuditComplete={async () => {
                     const success = await completeAuditBatch(activeBatch.id);
                     if (success) {
                         setActiveBatch(null);
-                        loadBatches(); // Keep this for completion
+                        retryBatches(); // Keep this for completion
                     } else {
                         console.error("Failed to complete the audit.");
                     }
@@ -90,7 +180,7 @@ export default function AuditorDashboardModule() {
                             branches={branches}
                             selectedBranchId={selectedBranchId}
                             onBranchChange={setSelectedBranchId}
-                            isLoading={loading}
+                            isLoading={branchesLoading || loading}
                         />
                     </div>
                 </div>
@@ -108,10 +198,33 @@ export default function AuditorDashboardModule() {
 
             <motion.div layout className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                 <AnimatePresence mode="popLayout">
-                    {!selectedBranchId ? (
+                    {branchError ? (
+                        <motion.div key="branch-error" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="col-span-full py-32 flex flex-col items-center justify-center gap-4 text-muted-foreground">
+                            <PackageOpen className="w-16 h-16 text-destructive/60"/>
+                            <h3 className="font-black uppercase tracking-widest text-sm">Failed to Load Branches</h3>
+                            <Button variant="outline" size="sm" className="gap-2 font-black uppercase text-[10px] tracking-widest rounded-xl" onClick={retryBranches}>
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                Retry
+                            </Button>
+                        </motion.div>
+                    ) : branchesLoading || (loading && !selectedBranchId) ? (
+                        <motion.div key="loading-branches" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="col-span-full py-32 flex flex-col items-center justify-center text-blue-500">
+                            <Loader2 className="w-12 h-12 animate-spin mb-4"/>
+                            <h3 className="font-black uppercase tracking-widest text-sm">Fetching Picked Carts...</h3>
+                        </motion.div>
+                    ) : !selectedBranchId ? (
                         <motion.div key="empty-branch" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="col-span-full py-32 flex flex-col items-center justify-center text-muted-foreground/40">
                             <PackageOpen className="w-20 h-20 mb-4"/>
                             <h3 className="font-black uppercase tracking-widest text-lg">Select Terminal</h3>
+                        </motion.div>
+                    ) : fetchError ? (
+                        <motion.div key="fetch-error" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="col-span-full py-32 flex flex-col items-center justify-center gap-4 text-muted-foreground">
+                            <RefreshCw className="w-14 h-14 text-destructive/60"/>
+                            <h3 className="font-black uppercase tracking-widest text-sm">Failed to Load Audit Batches</h3>
+                            <Button variant="outline" size="sm" className="gap-2 font-black uppercase text-[10px] tracking-widest rounded-xl" onClick={retryBatches}>
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                Retry
+                            </Button>
                         </motion.div>
                     ) : loading ? (
                         <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="col-span-full py-32 flex flex-col items-center justify-center text-blue-500">
