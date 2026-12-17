@@ -1,6 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+interface ConsolidatorCacheEntry {
+    data: unknown;
+    timestamp: number;
+}
+
+const CONSOLIDATOR_CACHE = new Map<string, ConsolidatorCacheEntry>();
+const IN_FLIGHT_REQUESTS = new Map<string, Promise<{ status: number; data: unknown }>>();
+const FRESH_TTL_MS = 3_000;
+const STALE_TTL_MS = 30_000;
+const MAX_CACHE_ENTRIES = 200;
+
+function setCacheEntry(key: string, data: unknown) {
+    if (CONSOLIDATOR_CACHE.size >= MAX_CACHE_ENTRIES) {
+        const firstKey = CONSOLIDATOR_CACHE.keys().next().value;
+        if (firstKey) CONSOLIDATOR_CACHE.delete(firstKey);
+    }
+    CONSOLIDATOR_CACHE.set(key, { data, timestamp: Date.now() });
+}
+
 export async function GET(req: NextRequest) {
     const cookieStore = await cookies();
     // 🚀 Ensure this matches the cookie name used during login
@@ -10,38 +32,75 @@ export async function GET(req: NextRequest) {
 
     const springBaseUrl = process.env.SPRING_API_BASE_URL?.replace(/\/$/, "");
     const { searchParams } = new URL(req.url);
+    const forceFresh = searchParams.get("fresh") === "1";
 
     // 🎯 Target Spring Boot Endpoint
     const targetUrl = new URL(`${springBaseUrl}/api/consolidators`);
 
-    // 🚀 THE FIX: Forward EVERY parameter from the frontend to the backend
-    // This ensures branchId, status, page, and size all arrive safely.
+    // Forward business query params only (exclude cache-buster _t and fresh flag)
     searchParams.forEach((value, key) => {
-        targetUrl.searchParams.set(key, value);
+        if (key !== "_t" && key !== "fresh") {
+            targetUrl.searchParams.set(key, value);
+        }
     });
+    targetUrl.searchParams.sort();
 
-    // 🔍 Debug log to see exactly what Next.js is sending to Spring Boot
-    console.log(`📡 PROXYING TO: ${targetUrl.toString()}`);
+    const cacheKey = `${token}:${targetUrl.searchParams.toString()}`;
+    const cached = CONSOLIDATOR_CACHE.get(cacheKey);
+    const now = Date.now();
+
+    if (!forceFresh && cached && now - cached.timestamp < FRESH_TTL_MS) {
+        return NextResponse.json(cached.data);
+    }
 
     try {
-        const springRes = await fetch(targetUrl.toString(), {
-            headers: {
-                "Authorization": `Bearer ${token}`,
-                "Content-Type": "application/json"
-            },
-            cache: "no-store",
-        });
+        let pending = IN_FLIGHT_REQUESTS.get(cacheKey);
+        if (!pending) {
+            pending = (async () => {
+                const springRes = await fetch(targetUrl.toString(), {
+                    headers: {
+                        "Authorization": `Bearer ${token}`,
+                        "Content-Type": "application/json"
+                    },
+                    cache: "no-store",
+                });
 
-        if (!springRes.ok) {
-            // Log the error from Spring to the Next.js terminal
-            console.error(`❌ SPRING ERROR: ${springRes.status}`);
-            return NextResponse.json({ ok: false }, { status: springRes.status });
+                if (!springRes.ok) {
+                    return { status: springRes.status, data: null };
+                }
+
+                const json = await springRes.json();
+                setCacheEntry(cacheKey, json);
+                return { status: 200, data: json };
+            })().finally(() => {
+                IN_FLIGHT_REQUESTS.delete(cacheKey);
+            });
+
+            IN_FLIGHT_REQUESTS.set(cacheKey, pending);
         }
 
-        const data = await springRes.json();
-        return NextResponse.json(data);
+        const result = await pending;
+        if (req.signal.aborted) {
+            return new NextResponse(null, { status: 499 });
+        }
+
+        if (result.status !== 200) {
+            if (result.status === 429 && cached && Date.now() - cached.timestamp < STALE_TTL_MS) {
+                return NextResponse.json(cached.data);
+            }
+            console.error(`❌ SPRING ERROR: ${result.status}`);
+            return NextResponse.json({ ok: false }, { status: result.status });
+        }
+
+        return NextResponse.json(result.data);
 
     } catch (err: unknown) {
+        if (req.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+            return new NextResponse(null, { status: 499 });
+        }
+        if (cached && Date.now() - cached.timestamp < STALE_TTL_MS) {
+            return NextResponse.json(cached.data);
+        }
         const message = err instanceof Error ? err.message : String(err);
         console.error(`🚨 GATEWAY ERROR: ${message}`);
         return NextResponse.json({ ok: false, error: "Gateway Timeout/Error" }, { status: 502 });
