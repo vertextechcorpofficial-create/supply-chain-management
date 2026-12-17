@@ -21,6 +21,7 @@ export function AuditSupport({ audit, grades, refreshKey, onChanged, onFilesChan
     const input = useRef<HTMLInputElement>(null);
     const uploadLock = useRef(false);
     const [form, setForm] = useState<{ title: string; fields: FormField[]; initial?: Record<string, string>; save: (v: Record<string, string>) => Promise<void> }>();
+    const [supportRefresh, setSupportRefresh] = useState(0);
     useEffect(() => {
         const controller = new AbortController();
         Promise.all([readSpringHousekeeping(`audits/${audit.id}/corrective-actions`, new URLSearchParams(), controller.signal), readSpringHousekeeping(`audits/${audit.id}/attachments`, new URLSearchParams(), controller.signal)]).then(([a, f]) => {
@@ -28,7 +29,7 @@ export function AuditSupport({ audit, grades, refreshKey, onChanged, onFilesChan
             if (!controller.signal.aborted) { setActions(parsedActions); setFiles(parsedFiles); setError(''); }
         }).catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Could not load supporting records'); });
         return () => controller.abort();
-    }, [audit.id, refreshKey]);
+    }, [audit.id, refreshKey, supportRefresh]);
     const blocked = disabled || busy;
     useEffect(() => { onFilesChange?.(files); }, [files, onFilesChange]);
     const actionFields: FormField[] = [
@@ -52,7 +53,7 @@ export function AuditSupport({ audit, grades, refreshKey, onChanged, onFilesChan
                     if (file.size > 8 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setError('Choose a JPEG, PNG or WebP up to 8 MB.'); return; }
                     // Retain the lock until reload, including when the server outcome is uncertain.
                     uploadLock.current = true; setBusy(true); setError(''); setFeedback('');
-                     try { const form = new FormData(); form.set('file', file); form.set('kind', kind); form.set('gradeId', gradeId); const response = await fetch(`/api/scm/housekeeping/files/${audit.id}/upload`, { method: 'POST', body: form }); if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.message ?? 'Photo upload failed'); } setFeedback(`${file.name} uploaded and saved.`); onChanged(); }
+                      try { const form = new FormData(); form.set('file', file); form.set('kind', kind); form.set('gradeId', gradeId); const response = await fetch(`/api/scm/housekeeping/files/${audit.id}/upload`, { method: 'POST', body: form }); if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.message ?? 'Photo upload failed'); } setFeedback(`${file.name} uploaded and saved.`); setSupportRefresh(value => value + 1); }
                     catch (e) { setError(`${e instanceof Error ? e.message : 'Upload failed.'} Reload before retrying.`); } finally { setBusy(false); }
                 }} />{kind === 'Signature' && <p className="text-xs text-muted-foreground">Choose an image of the signature. This does not capture or certify an electronic signature.</p>}
             </div>}
