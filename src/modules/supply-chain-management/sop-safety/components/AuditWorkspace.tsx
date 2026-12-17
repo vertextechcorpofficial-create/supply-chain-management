@@ -57,7 +57,7 @@ export function AuditWorkspace({ id, onDeleted, onDirtyChange }: { id: number; o
         {!access.inspect && <p className="text-sm text-muted-foreground">Read-only view. Inspector access is required to change audit records.</p>}
         <div className="flex flex-wrap gap-2">
             {access.inspect && audit.status === 'Draft' && <>
-                <Button disabled={dirty || detail.itemsToGrade.length > 0 || missingAttachmentIds.length > 0} onClick={() => setForm({ title: 'Submit audit?', description: 'Save every required item and attach at least one file to every question before submitting.', fields: [], save: async () => {
+                 <Button disabled={dirty || detail.itemsToGrade.length > 0 || missingAttachmentIds.length > 0} onClick={() => setForm({ title: 'Submit audit?', description: 'Save every required item and attach at least one file to every question before submitting.', fields: [], save: async () => {
                     try { await sopRequest(`audits/${id}/submit`, { method: 'POST' }); }
                     catch (cause) { setOperationError(cause); resource.reload(); throw cause; }
                 } })}>Submit audit</Button>

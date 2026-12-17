@@ -10,10 +10,11 @@ import { actionRow, attachmentRow, gradeRow, parseContract, type Audit } from '.
 import { WorkflowForm, type FormField } from './WorkflowForm';
 import { SpringStatusBadge } from './StatusBadge';
 
-export function AuditSupport({ audit, grades, refreshKey, onChanged, onFilesChange, disabled = false }: { audit: Audit; grades: z.infer<typeof gradeRow>[]; refreshKey: number; onChanged: () => void; onFilesChange?: (files: z.infer<typeof attachmentRow>[]) => void; disabled?: boolean }) {
+export function AuditSupport({ audit, grades, refreshKey, attachmentRefreshKey = 0, onChanged, onFilesChange, disabled = false }: { audit: Audit; grades: z.infer<typeof gradeRow>[]; refreshKey: number; attachmentRefreshKey?: number; onChanged: () => void; onFilesChange?: (files: z.infer<typeof attachmentRow>[]) => void; disabled?: boolean }) {
     const [actions, setActions] = useState<z.infer<typeof actionRow>[]>([]);
     const [files, setFiles] = useState<z.infer<typeof attachmentRow>[]>([]);
     const [error, setError] = useState('');
+    const [actionError, setActionError] = useState('');
     const [feedback, setFeedback] = useState('');
     const [busy, setBusy] = useState(false);
     const [kind, setKind] = useState('Evidence');
@@ -24,12 +25,20 @@ export function AuditSupport({ audit, grades, refreshKey, onChanged, onFilesChan
     const [supportRefresh, setSupportRefresh] = useState(0);
     useEffect(() => {
         const controller = new AbortController();
-        Promise.all([readSpringHousekeeping(`audits/${audit.id}/corrective-actions`, new URLSearchParams(), controller.signal), readSpringHousekeeping(`audits/${audit.id}/attachments`, new URLSearchParams(), controller.signal)]).then(([a, f]) => {
-            const parsedActions = parseContract(z.array(actionRow), a), parsedFiles = parseContract(z.array(attachmentRow), f);
-            if (!controller.signal.aborted) { setActions(parsedActions); setFiles(parsedFiles); setError(''); }
-        }).catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Could not load supporting records'); });
+        readSpringHousekeeping(`audits/${audit.id}/corrective-actions`, new URLSearchParams(), controller.signal).then(a => {
+            const parsedActions = parseContract(z.array(actionRow), a);
+            if (!controller.signal.aborted) { setActions(parsedActions); setActionError(''); }
+        }).catch(e => { if (!controller.signal.aborted) setActionError(e instanceof Error ? e.message : 'Could not load supporting records'); });
         return () => controller.abort();
-    }, [audit.id, refreshKey, supportRefresh]);
+    }, [audit.id, refreshKey]);
+    useEffect(() => {
+        const controller = new AbortController();
+        readSpringHousekeeping(`audits/${audit.id}/attachments`, new URLSearchParams(), controller.signal).then(f => {
+            const parsedFiles = parseContract(z.array(attachmentRow), f);
+            if (!controller.signal.aborted) { setFiles(parsedFiles); setError(''); }
+        }).catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Could not load attachments'); });
+        return () => controller.abort();
+    }, [audit.id, refreshKey, supportRefresh, attachmentRefreshKey]);
     const blocked = disabled || busy;
     useEffect(() => { onFilesChange?.(files); }, [files, onFilesChange]);
     const actionFields: FormField[] = [
@@ -39,9 +48,9 @@ export function AuditSupport({ audit, grades, refreshKey, onChanged, onFilesChan
         { name: 'dueDate', label: 'Due date (optional)', type: 'date' },
     ];
     const actionBody = (v: Record<string, string>) => ({ description: v.description, assignedTo: v.assignedTo ? Number(v.assignedTo) : null, dueDate: v.dueDate || null, gradeId: v.gradeId && v.gradeId !== 'none' ? Number(v.gradeId) : null });
-    return <div className="space-y-4">{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    return <div className="space-y-4">{actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <section className="space-y-2 border-t pt-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Corrective actions <span className="text-muted-foreground">({actions.length})</span></h3>{audit.status !== 'Cancelled' && <Button size="sm" variant="outline" disabled={blocked} onClick={() => setForm({ title: 'Add corrective action', fields: actionFields, initial: { gradeId: 'none' }, save: async v => { await writeSpringHousekeeping(`audits/${audit.id}/corrective-actions`, 'POST', actionBody(v)); onChanged(); } })}>Add corrective action</Button>}</div>
-            {!actions.length && !error && <p className="py-1 text-xs text-muted-foreground">No corrective actions recorded.</p>}
+            {!actions.length && !actionError && <p className="py-1 text-xs text-muted-foreground">No corrective actions recorded.</p>}
             {actions.map(action => <div key={action.id} className="space-y-1.5 rounded-md border p-2.5 text-sm"><div className="flex items-start justify-between gap-2"><p className="font-medium">{action.description}</p><SpringStatusBadge status={action.status} /></div><p className="text-xs text-muted-foreground">{action.gradeId ? grades.find(g => g.id === action.gradeId)?.description || 'Linked criterion' : 'No linked criterion'} · {action.assignedToName || (action.assignedTo ? `User #${action.assignedTo}` : 'Unassigned')} · Due {action.dueDate || 'not set'}</p>
                 {action.status === 'Open' && audit.status !== 'Cancelled' && <div className="flex flex-wrap gap-1.5"><Button size="sm" variant="ghost" disabled={blocked} onClick={() => setForm({ title: 'Edit corrective action', fields: actionFields, initial: { description: action.description, assignedTo: action.assignedTo ? String(action.assignedTo) : '', dueDate: action.dueDate ?? '', gradeId: action.gradeId ? String(action.gradeId) : 'none' }, save: async v => { await writeSpringHousekeeping(`corrective-actions/${action.id}`, 'PUT', actionBody(v)); onChanged(); } })}>Edit</Button>{(['done', 'cancel'] as const).map(step => <Button key={step} size="sm" variant="ghost" disabled={blocked} onClick={() => setForm({ title: step === 'done' ? 'Mark action done?' : 'Cancel action?', fields: [], save: async () => { await writeSpringHousekeeping(`corrective-actions/${action.id}/${step}`, 'POST', {}); onChanged(); } })}>{step === 'done' ? 'Mark done' : 'Cancel'}</Button>)}</div>}
             </div>)}
