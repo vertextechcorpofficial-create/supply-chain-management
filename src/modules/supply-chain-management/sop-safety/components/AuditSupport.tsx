@@ -39,7 +39,7 @@ export function AuditSupport({ audit, grades, version, disabled, onChanged, onFi
         try {
             const data = new FormData(); data.set('file', file); data.set('kind', kind); if (gradeId !== 'NONE') data.set('gradeId', gradeId); if (actionId !== 'NONE') data.set('correctiveActionId', actionId);
             const response = await fetch(`/api/scm/sop-safety/files/${audit.id}/upload`, { method: 'POST', body: data });
-            const body = await response.json(); if (!response.ok) throw new SopApiError(body.message ?? 'Upload failed. Refresh before trying again.', response.status, response.status >= 500);
+            if (!response.ok) { const body = await response.json().catch(() => ({})); throw new SopApiError(body.message ?? 'Upload failed. Refresh before trying again.', response.status, response.status >= 500); }
             onChanged();
         } catch (cause) { setUploadError(cause); setUncertain(true); }
         finally { uploadLock.current = false; setUploading(false); }

@@ -11,10 +11,12 @@ import { GradeControl } from './GradeControl';
 import { SopSectionHeading } from './SopUi';
 import { auditQuestions, gradePayload, type AuditAnswer } from '../utils/auditUtils';
 import { sopRequest } from '../services/sopClient';
-import type { SopAuditDetail } from '../schemas/response.schema';
+import { type SopAuditDetail } from '../schemas/response.schema';
+import { QuestionAttachment } from './QuestionAttachment';
 import { useSopAccess } from './SopAccessProvider';
 
-export function AuditGrading({ detail, onSaved, onDirty, missingAttachmentIds = [] }: { detail: SopAuditDetail; onSaved: () => void; onDirty: (value: boolean) => void; missingAttachmentIds?: number[] }) {
+
+export function AuditGrading({ detail, onSaved, onDirty, missingAttachmentIds = [], onAttachmentUploaded }: { detail: SopAuditDetail; onSaved: () => void; onDirty: (value: boolean) => void; missingAttachmentIds?: number[]; onAttachmentUploaded?: (itemId: number) => void }) {
     const access = useSopAccess();
     const questions = auditQuestions(detail);
     const initial = Object.fromEntries(questions.filter(item => item.saved).map(item => [item.itemId, { itemId: item.itemId, grade: item.grade!, remarks: item.remarks }]));
@@ -54,7 +56,7 @@ export function AuditGrading({ detail, onSaved, onDirty, missingAttachmentIds = 
                  return <div key={item.itemId} className="px-4 py-4 sm:px-5 sm:py-5">
                     <div className="flex flex-col justify-between gap-3 xl:flex-row xl:items-start">
                          <div className="min-w-0 flex-1"><p className="text-sm font-medium leading-5">{item.description}</p><div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground"><span>Weight {item.weight}</span><span aria-hidden="true">·</span><span className={answer && !unchanged ? 'text-amber-700 dark:text-amber-400' : ''}>{unchanged ? 'Saved' : answer ? 'Unsaved' : 'Unanswered'}</span>{missingAttachmentIds.includes(item.itemId) && <span className="font-medium text-destructive">Attachment required</span>}</div></div>
-                        {editable ? <div className="shrink-0"><GradeControl label={`Grade: ${item.description}`} maximum={detail.audit.maxGrade} value={answer?.grade} disabled={busy || blocked} canClear={!item.saved} onChange={value => setAnswers(current => {
+                         {editable ? <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{(() => { const grade = detail.grades.find(row => row.itemId === item.itemId); return <QuestionAttachment module="sop-safety" auditId={detail.audit.id} gradeId={grade?.id} attached={!missingAttachmentIds.includes(item.itemId)} disabled={dirty || busy || blocked} onUploaded={() => onAttachmentUploaded?.(item.itemId)} />; })()}<GradeControl label={`Grade: ${item.description}`} maximum={detail.audit.maxGrade} value={answer?.grade} disabled={busy || blocked} canClear={!item.saved} onChange={value => setAnswers(current => {
                             const next = { ...current };
                             if (value === undefined) delete next[item.itemId];
                             else next[item.itemId] = { itemId: item.itemId, grade: value, remarks: remarkDrafts[item.itemId] ?? item.remarks };

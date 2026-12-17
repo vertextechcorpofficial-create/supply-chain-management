@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { COOKIE_NAME } from '@/lib/auth-utils';
 import { normalizePhoto } from '@/modules/supply-chain-management/housekeeping/server/image-processing';
-import { attachmentRow, auditRow } from '@/modules/supply-chain-management/housekeeping/spring/workflow';
+import { attachmentRow, auditRow, gradeRow } from '@/modules/supply-chain-management/housekeeping/spring/workflow';
 import { authorizeHousekeeping, authorizeChecker, checkerError } from '@/modules/supply-chain-management/housekeeping/checker/server/access';
 import { isSameOriginRequest } from '@/modules/supply-chain-management/housekeeping/server/security';
 export const runtime = 'nodejs';
@@ -62,6 +62,11 @@ async function handle(req: NextRequest, context: { params: Promise<{ auditId: st
         const form = await req.formData(); const file = form.get('file');
         const kind = z.enum(['Before', 'After', 'Evidence', 'Signature']).safeParse(form.get('kind') ?? 'Evidence');
         const gradeId = z.coerce.number().int().positive().safeParse(form.get('gradeId'));
+        if (form.has('gradeId')) {
+            const grades = z.object({ grades: z.array(gradeRow) }).safeParse(detail);
+            if (!grades.success) return failure('Unexpected audit grades response.', 502);
+            if (!gradeId.success || !grades.data.grades.some(grade => grade.id === gradeId.data)) return failure('Grade does not belong to this audit.', 400);
+        }
         if (!kind.success) return failure('Choose a valid attachment kind.', 400);
         if (!(file instanceof File) || file.size > 8 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return failure('Use a JPEG, PNG or WebP up to 8 MB.', 400);
         let bytes: Buffer;
