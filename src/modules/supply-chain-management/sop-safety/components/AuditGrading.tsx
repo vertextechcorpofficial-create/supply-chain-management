@@ -14,7 +14,7 @@ import { sopRequest } from '../services/sopClient';
 import type { SopAuditDetail } from '../schemas/response.schema';
 import { useSopAccess } from './SopAccessProvider';
 
-export function AuditGrading({ detail, onSaved, onDirty }: { detail: SopAuditDetail; onSaved: () => void; onDirty: (value: boolean) => void }) {
+export function AuditGrading({ detail, onSaved, onDirty, missingAttachmentIds = [] }: { detail: SopAuditDetail; onSaved: () => void; onDirty: (value: boolean) => void; missingAttachmentIds?: number[] }) {
     const access = useSopAccess();
     const questions = auditQuestions(detail);
     const initial = Object.fromEntries(questions.filter(item => item.saved).map(item => [item.itemId, { itemId: item.itemId, grade: item.grade!, remarks: item.remarks }]));
@@ -37,7 +37,7 @@ export function AuditGrading({ detail, onSaved, onDirty }: { detail: SopAuditDet
     const sections = Array.from(new Set(questions.map(item => item.section)));
     const savedCount = Math.max(0, questions.length - detail.itemsToGrade.length);
     const progress = questions.length ? savedCount / questions.length * 100 : 0;
-    return <section className="space-y-3" aria-label="Audit checklist">
+    return <section className="space-y-4 sm:space-y-5" aria-label="Audit checklist">
         <div className="rounded-xl border bg-background p-4 shadow-xs">
             <SopSectionHeading title="Checklist grades" description={`${savedCount} of ${questions.length} items addressed and saved`} actions={<span className="text-xs text-muted-foreground">{detail.itemsToGrade.length} remaining</span>} />
             <Progress className="mt-3 h-1.5" value={progress} aria-label="Saved checklist completion" aria-valuenow={progress} />
@@ -51,9 +51,9 @@ export function AuditGrading({ detail, onSaved, onDirty }: { detail: SopAuditDet
                 const answer = answers[item.itemId];
                 const unchanged = item.saved && JSON.stringify(answer) === JSON.stringify(initial[item.itemId]);
                 const showRemark = remarksOpen[item.itemId] ?? !!remarkDrafts[item.itemId];
-                return <div key={item.itemId} className="px-4 py-3">
+                 return <div key={item.itemId} className="px-4 py-4 sm:px-5 sm:py-5">
                     <div className="flex flex-col justify-between gap-3 xl:flex-row xl:items-start">
-                        <div className="min-w-0 flex-1"><p className="text-sm font-medium leading-5">{item.description}</p><div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground"><span>Weight {item.weight}</span><span aria-hidden="true">·</span><span className={answer && !unchanged ? 'text-amber-700 dark:text-amber-400' : ''}>{unchanged ? 'Saved' : answer ? 'Unsaved' : 'Unanswered'}</span></div></div>
+                         <div className="min-w-0 flex-1"><p className="text-sm font-medium leading-5">{item.description}</p><div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground"><span>Weight {item.weight}</span><span aria-hidden="true">·</span><span className={answer && !unchanged ? 'text-amber-700 dark:text-amber-400' : ''}>{unchanged ? 'Saved' : answer ? 'Unsaved' : 'Unanswered'}</span>{missingAttachmentIds.includes(item.itemId) && <span className="font-medium text-destructive">Attachment required</span>}</div></div>
                         {editable ? <div className="shrink-0"><GradeControl label={`Grade: ${item.description}`} maximum={detail.audit.maxGrade} value={answer?.grade} disabled={busy || blocked} canClear={!item.saved} onChange={value => setAnswers(current => {
                             const next = { ...current };
                             if (value === undefined) delete next[item.itemId];

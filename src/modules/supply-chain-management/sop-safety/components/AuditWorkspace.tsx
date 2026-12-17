@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { auditDetailSchema } from '../schemas/response.schema';
+import { type SopAttachment } from '../schemas/response.schema';
 import { useSopResource } from '../hooks/useSopResource';
 import { readSop, sopRequest } from '../services/sopClient';
 import { AuditGrading } from './AuditGrading';
@@ -26,6 +27,7 @@ export function AuditWorkspace({ id, onDeleted, onDirtyChange }: { id: number; o
     const [form, setForm] = useState<SopForm>();
     const [operationError, setOperationError] = useState<unknown>();
     const [notice, setNotice] = useState('');
+    const [attachments, setAttachments] = useState<SopAttachment[]>([]);
     const onDirty = useCallback((value: boolean) => { setDirty(value); onDirtyChange?.(value); }, [onDirtyChange]);
     const reload = () => { setNotice(''); setOperationError(undefined); setDirty(false); setVersion(value => value + 1); resource.reload(); };
     const detail = resource.data;
@@ -36,6 +38,9 @@ export function AuditWorkspace({ id, onDeleted, onDirtyChange }: { id: number; o
     const savedItems = Math.max(0, totalItems - detail.itemsToGrade.length);
     const inspectorName = lookup.users.find(user => Number(user.value) === audit.checkedBy)?.label ?? `Inspector #${audit.checkedBy}`;
     const refresh = () => { if (!dirty || window.confirm('Discard unsaved grades and reload this audit?')) reload(); };
+    const questionIds = auditQuestions(detail).map(question => question.itemId);
+    const attachedQuestionIds = new Set(attachments.map(file => file.gradeId).filter((value): value is number => value != null));
+    const missingAttachmentIds = audit.status === 'Draft' ? questionIds.filter(itemId => !attachedQuestionIds.has(itemId)) : [];
     return <div className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="flex items-center gap-2"><h2 className="text-xl font-semibold tracking-tight">{audit.auditNo}</h2><SopStatus value={audit.status} /></div><p className="mt-1 text-sm font-medium text-muted-foreground">{audit.checklistName}</p><div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"><span className="flex items-center gap-1.5"><MapPin className="size-3.5" />{audit.branchName}</span><span className="flex items-center gap-1.5"><CalendarDays className="size-3.5" /><time dateTime={audit.auditDate}>{audit.auditDate}</time></span><span className="flex items-center gap-1.5"><UserRound className="size-3.5" />{inspectorName}</span></div></div><Button size="sm" variant="outline" onClick={refresh}><RefreshCw className="mr-2 size-3.5" />Refresh audit</Button></div>
         <Card className="gap-0 rounded-xl py-0 shadow-xs"><CardContent className="grid divide-y p-0 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
@@ -51,7 +56,7 @@ export function AuditWorkspace({ id, onDeleted, onDirtyChange }: { id: number; o
         {!access.inspect && <p className="text-sm text-muted-foreground">Read-only view. Inspector access is required to change audit records.</p>}
         <div className="flex flex-wrap gap-2">
             {access.inspect && audit.status === 'Draft' && <>
-                <Button disabled={dirty || detail.itemsToGrade.length > 0} onClick={() => setForm({ title: 'Submit audit?', description: 'Save every required item before submitting. Submission records the official score and locks the grades.', fields: [], save: async () => {
+                <Button disabled={dirty || detail.itemsToGrade.length > 0 || missingAttachmentIds.length > 0} onClick={() => setForm({ title: 'Submit audit?', description: 'Save every required item and attach at least one file to every question before submitting.', fields: [], save: async () => {
                     try { await sopRequest(`audits/${id}/submit`, { method: 'POST' }); }
                     catch (cause) { setOperationError(cause); resource.reload(); throw cause; }
                 } })}>Submit audit</Button>
@@ -61,8 +66,8 @@ export function AuditWorkspace({ id, onDeleted, onDirtyChange }: { id: number; o
             {access.inspect && audit.status !== 'Cancelled' && <Button variant="outline" disabled={dirty} onClick={() => setForm({ title: 'Cancel audit', description: 'Provide a reason for cancelling. Any linked inspection will no longer be marked fulfilled by this audit.', fields: [{ name: 'reason', label: 'Reason', type: 'textarea', required: true }], save: async values => { await sopRequest(`audits/${id}/cancel`, { method: 'POST', body: { reason: values.reason } }); } })}>Cancel audit</Button>}
         </div>
         {dirty && <p role="status" className="text-sm text-amber-700">Unsaved grades. Save before submitting or changing supporting records.</p>}
-        <AuditGrading key={version} detail={detail} onSaved={() => { reload(); setNotice('Draft grades saved.'); }} onDirty={onDirty} />
-        <AuditSupport audit={audit} grades={detail.grades} version={version} disabled={dirty} onChanged={reload} />
+         <AuditGrading key={version} detail={detail} onSaved={() => { reload(); setNotice('Draft grades saved.'); }} onDirty={onDirty} missingAttachmentIds={missingAttachmentIds} />
+         <AuditSupport audit={audit} grades={detail.grades} version={version} disabled={dirty} onChanged={reload} onFilesChange={setAttachments} />
         {access.inspect && form && <SopFormDialog form={form} onClose={() => setForm(undefined)} onChanged={reload} />}
     </div>;
 }

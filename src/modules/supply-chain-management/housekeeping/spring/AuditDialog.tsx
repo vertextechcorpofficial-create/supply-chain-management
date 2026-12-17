@@ -18,6 +18,7 @@ import { ScoringLegend } from './ScoringLegend';
 export function AuditDialog({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: () => void }) {
     const [detail, setDetail] = useState<AuditDetail>();
     const [answers, setAnswers] = useState<ReturnType<typeof editableItems>>([]);
+    const [attachmentGradeIds, setAttachmentGradeIds] = useState<number[]>([]);
     const [dirty, setDirty] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -40,6 +41,7 @@ export function AuditDialog({ id, onClose, onChanged }: { id: number; onClose: (
     const blocked = busy || loading;
     const answered = answers.filter(a => a.answered).length;
     const complete = answers.length > 0 && answered === answers.length;
+    const missingAttachments = detail && draft ? answers.filter(answer => !attachmentGradeIds.includes(answer.itemId)).map(answer => answer.itemId) : [];
     const reload = () => { setRefresh(v => v + 1); onChanged(); };
     const close = () => { if (!blocked && (!dirty || window.confirm('Discard unsaved ratings?'))) onClose(); };
     async function save() {
@@ -58,6 +60,7 @@ export function AuditDialog({ id, onClose, onChanged }: { id: number; onClose: (
             if (first) document.getElementById(`criterion-row-${first.itemId}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
             return;
         }
+        if (missingAttachments.length) { setShowMissing(true); setError('Attach at least one file to every question before submitting.'); const first = missingAttachments[0]; document.getElementById(`criterion-row-${first}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
         if (dirty) { setError('Save your draft before final submission.'); return; }
         setTerminal('submit');
     }
@@ -68,9 +71,9 @@ export function AuditDialog({ id, onClose, onChanged }: { id: number; onClose: (
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">{error && <p role="alert" className="text-sm text-destructive">{error}</p>}{!detail && loading && <Skeleton className="h-48 w-full" />}
             {detail && <>
                 {detail.audit.status === 'Submitted' && <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2"><p className="text-sm text-muted-foreground">Final persisted score</p><p className="text-xl font-semibold">{detail.audit.scorePercent == null ? 'No score' : `${detail.audit.scorePercent.toFixed(2)}%`}</p><p className="text-xs">{detail.audit.pointsEarned ?? '—'} / {detail.audit.pointsPossible ?? '—'} points</p></div>}
-                {springSections.map(section => <section key={section}><h3 className="border-b pb-1 text-sm font-semibold">{section}</h3>{answers.filter(a => a.section === section).map(answer => <RatingCriterion key={`${id}:${answer.itemId}`} answer={answer} maximum={detail.audit.maxGrade} editable={draft} disabled={blocked} missing={showMissing && !answer.answered} onChange={patch => { setAnswers(previous => previous.map(a => a.itemId === answer.itemId ? { ...a, ...patch } : a)); setDirty(true); setError(''); }} />)}</section>)}
+                {springSections.map(section => <section key={section}><h3 className="border-b pb-1 text-sm font-semibold">{section}</h3>{answers.filter(a => a.section === section).map(answer => <RatingCriterion key={`${id}:${answer.itemId}`} answer={answer} maximum={detail.audit.maxGrade} editable={draft} disabled={blocked} missing={showMissing && !answer.answered} missingAttachment={showMissing && missingAttachments.includes(answer.itemId)} onChange={patch => { setAnswers(previous => previous.map(a => a.itemId === answer.itemId ? { ...a, ...patch } : a)); setDirty(true); setError(''); }} />)}</section>)}
                 <section className="space-y-2 rounded-lg border bg-muted/20 p-3"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">Additional information</h3>{draft && <Button size="sm" variant="ghost" disabled={dirty || blocked} onClick={() => setEditing(true)}><Pencil className="mr-1 size-3" />Edit details</Button>}</div><dl className="grid gap-2 text-xs sm:grid-cols-3"><div><dt className="text-muted-foreground">Audit date</dt><dd>{detail.audit.auditDate}</dd></div><div><dt className="text-muted-foreground">Area</dt><dd>{detail.audit.area || 'Not specified'}</dd></div><div><dt className="text-muted-foreground">Auditor</dt><dd>{detail.audit.checkedByName || (detail.audit.checkedBy ? `User ${detail.audit.checkedBy}` : 'Not available')}</dd></div></dl><p className="whitespace-pre-wrap text-sm text-muted-foreground">{detail.audit.remarks || 'No additional remarks provided.'}</p></section>
-                <AuditSupport audit={detail.audit} grades={detail.grades} refreshKey={refresh} onChanged={reload} disabled={dirty || blocked} />
+                 <AuditSupport audit={detail.audit} grades={detail.grades} refreshKey={refresh} onChanged={reload} onFilesChange={files => setAttachmentGradeIds(Array.from(new Set(files.map(file => file.gradeId).filter((value): value is number => value != null))))} disabled={dirty || blocked} />
             </>}
         </div>
         <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t pt-3">{draft && <><Button variant="ghost" className="text-destructive hover:text-destructive" disabled={blocked} onClick={() => setTerminal('delete')}>Delete draft</Button><div className="hidden flex-1 sm:block" /><Button variant="outline" disabled={blocked || !dirty} onClick={save}>{busy ? 'Saving…' : 'Save draft'}</Button><Button disabled={blocked} onClick={requestSubmit}>Submit final audit</Button></>}{detail?.audit.status === 'Submitted' && <Button variant="outline" disabled={blocked} onClick={() => setTerminal('cancel')}>Cancel audit (reason required)</Button>}<Button variant="secondary" disabled={blocked} onClick={close}>Close</Button>{error && <Button variant="outline" disabled={dirty || busy} onClick={() => setRefresh(v => v + 1)}>Reload</Button>}</footer>

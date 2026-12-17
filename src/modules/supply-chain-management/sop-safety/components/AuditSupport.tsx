@@ -1,6 +1,6 @@
 'use client';
 import { z } from 'zod';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -15,7 +15,7 @@ import { useSopAccess } from './SopAccessProvider';
 import { EvidenceUpload } from './EvidenceUpload';
 import { AttachmentGallery } from './AttachmentGallery';
 
-export function AuditSupport({ audit, grades, version, disabled, onChanged }: { audit: SopAudit; grades: SopAuditDetail['grades']; version: number; disabled: boolean; onChanged: () => void }) {
+export function AuditSupport({ audit, grades, version, disabled, onChanged, onFilesChange }: { audit: SopAudit; grades: SopAuditDetail['grades']; version: number; disabled: boolean; onChanged: () => void; onFilesChange?: (files: z.infer<typeof attachmentSchema>[]) => void }) {
     const access = useSopAccess();
     const [form, setForm] = useState<SopForm>();
     const [kind, setKind] = useState('Evidence');
@@ -31,6 +31,7 @@ export function AuditSupport({ audit, grades, version, disabled, onChanged }: { 
     });
     const gradeOptions = grades.map(grade => ({ value: String(grade.id), label: `${grade.section}: ${grade.description}` }));
     const blocked = disabled || uploading || uncertain;
+    useEffect(() => { onFilesChange?.(resource.data?.files ?? []); }, [resource.data?.files, onFilesChange]);
     async function upload(file: File) {
         if (blocked || resource.loading || resource.error || uploadLock.current) return;
         if (file.size > 8 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setUploadError(new Error('Choose a JPEG, PNG or WebP up to 8 MB.')); return; }

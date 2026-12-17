@@ -61,6 +61,7 @@ async function handle(req: NextRequest, context: { params: Promise<{ auditId: st
         if (Number(req.headers.get('content-length') ?? 0) > 9 * 1024 * 1024) return failure('Photo exceeds upload limit.', 413);
         const form = await req.formData(); const file = form.get('file');
         const kind = z.enum(['Before', 'After', 'Evidence', 'Signature']).safeParse(form.get('kind') ?? 'Evidence');
+        const gradeId = z.coerce.number().int().positive().safeParse(form.get('gradeId'));
         if (!kind.success) return failure('Choose a valid attachment kind.', 400);
         if (!(file instanceof File) || file.size > 8 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return failure('Use a JPEG, PNG or WebP up to 8 MB.', 400);
         let bytes: Buffer;
@@ -73,7 +74,7 @@ async function handle(req: NextRequest, context: { params: Promise<{ auditId: st
         const stored = z.object({ data: z.object({ id: z.uuid() }) }).safeParse(await uploaded.json());
         if (!stored.success) return failure('Unexpected upload response. Check file storage before retrying.', 502);
         uploadedId = stored.data.data.id;
-        const linked = await fetch(`${spring.replace(/\/$/, '')}/api/housekeeping/audits/${auditId}/attachments`, { ...options, method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ directusFileId: stored.data.data.id, kind: kind.data, fileName: name, mimeType: 'image/jpeg', fileSize: bytes.length }) });
+        const linked = await fetch(`${spring.replace(/\/$/, '')}/api/housekeeping/audits/${auditId}/attachments`, { ...options, method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ directusFileId: stored.data.data.id, kind: kind.data, ...(gradeId.success ? { gradeId: gradeId.data } : {}), fileName: name, mimeType: 'image/jpeg', fileSize: bytes.length }) });
         if (!linked.ok) {
             // Do not delete an uncertain reference after a timeout/failure. Surface UUID for reconciliation.
             return failure(`Photo stored as ${stored.data.data.id}, but its audit link was not confirmed. Reload attachments before retrying; retain this UUID for administrator reconciliation.`, 502);

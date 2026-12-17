@@ -10,13 +10,14 @@ import { actionRow, attachmentRow, gradeRow, parseContract, type Audit } from '.
 import { WorkflowForm, type FormField } from './WorkflowForm';
 import { SpringStatusBadge } from './StatusBadge';
 
-export function AuditSupport({ audit, grades, refreshKey, onChanged, disabled = false }: { audit: Audit; grades: z.infer<typeof gradeRow>[]; refreshKey: number; onChanged: () => void; disabled?: boolean }) {
+export function AuditSupport({ audit, grades, refreshKey, onChanged, onFilesChange, disabled = false }: { audit: Audit; grades: z.infer<typeof gradeRow>[]; refreshKey: number; onChanged: () => void; onFilesChange?: (files: z.infer<typeof attachmentRow>[]) => void; disabled?: boolean }) {
     const [actions, setActions] = useState<z.infer<typeof actionRow>[]>([]);
     const [files, setFiles] = useState<z.infer<typeof attachmentRow>[]>([]);
     const [error, setError] = useState('');
     const [feedback, setFeedback] = useState('');
     const [busy, setBusy] = useState(false);
     const [kind, setKind] = useState('Evidence');
+    const [gradeId, setGradeId] = useState('none');
     const input = useRef<HTMLInputElement>(null);
     const [form, setForm] = useState<{ title: string; fields: FormField[]; initial?: Record<string, string>; save: (v: Record<string, string>) => Promise<void> }>();
     useEffect(() => {
@@ -28,6 +29,7 @@ export function AuditSupport({ audit, grades, refreshKey, onChanged, disabled = 
         return () => controller.abort();
     }, [audit.id, refreshKey]);
     const blocked = disabled || busy;
+    useEffect(() => { onFilesChange?.(files); }, [files, onFilesChange]);
     const actionFields: FormField[] = [
         { name: 'description', label: 'Corrective action', type: 'textarea', required: true },
         { name: 'gradeId', label: 'Related criterion', type: 'select', options: [{ value: 'none', label: 'No linked criterion' }, ...grades.map(g => ({ value: String(g.id), label: g.description }))] },
@@ -43,12 +45,12 @@ export function AuditSupport({ audit, grades, refreshKey, onChanged, disabled = 
             </div>)}
         </section>
         <section className="space-y-2 border-t pt-3"><h3 className="text-sm font-semibold">Photos and attachments <span className="text-muted-foreground">({files.length})</span></h3><p className="text-xs text-muted-foreground">Upload photos or attach a signature image for this audit. JPEG, PNG or WebP, up to 8 MB and 20 megapixels.</p>
-            {audit.status !== 'Cancelled' && <div className="flex flex-wrap items-end gap-2"><div className="w-40"><Label htmlFor={`attachment-kind-${audit.id}`} className="text-xs">Attachment kind</Label><Select value={kind} onValueChange={setKind} disabled={blocked}><SelectTrigger id={`attachment-kind-${audit.id}`} className="h-8 w-full"><SelectValue /></SelectTrigger><SelectContent>{['Evidence', 'Before', 'After', 'Signature'].map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div><Button variant="outline" size="sm" disabled={blocked} onClick={() => input.current?.click()}><Upload className="mr-1 size-3" />{busy ? 'Uploading…' : kind === 'Signature' ? 'Upload signature image' : 'Upload evidence'}</Button>
+            {audit.status !== 'Cancelled' && <div className="flex flex-wrap items-end gap-2"><div className="w-40"><Label htmlFor={`attachment-kind-${audit.id}`} className="text-xs">Attachment kind</Label><Select value={kind} onValueChange={setKind} disabled={blocked}><SelectTrigger id={`attachment-kind-${audit.id}`} className="h-8 w-full"><SelectValue /></SelectTrigger><SelectContent>{['Evidence', 'Before', 'After', 'Signature'].map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div><div className="w-56"><Label htmlFor={`attachment-grade-${audit.id}`} className="text-xs">Related question</Label><Select value={gradeId} onValueChange={setGradeId} disabled={blocked}><SelectTrigger id={`attachment-grade-${audit.id}`} className="h-8 w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">Select question</SelectItem>{grades.map(grade => <SelectItem key={grade.id} value={String(grade.id)}>{grade.description}</SelectItem>)}</SelectContent></Select></div><Button variant="outline" size="sm" disabled={blocked || gradeId === 'none'} onClick={() => input.current?.click()}><Upload className="mr-1 size-3" />{busy ? 'Uploading…' : kind === 'Signature' ? 'Upload signature image' : 'Upload evidence'}</Button>
                 <input ref={input} type="file" className="sr-only" aria-label="Choose evidence photo" accept="image/jpeg,image/png,image/webp" disabled={blocked} onChange={async event => {
                     const file = event.target.files?.[0]; event.target.value = ''; if (!file) return;
                     if (file.size > 8 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setError('Choose a JPEG, PNG or WebP up to 8 MB.'); return; }
                     setBusy(true); setError(''); setFeedback('');
-                    try { const form = new FormData(); form.set('file', file); form.set('kind', kind); const response = await fetch(`/api/scm/housekeeping/files/${audit.id}/upload`, { method: 'POST', body: form }); const body = await response.json(); if (!response.ok) throw new Error(body.message ?? 'Photo upload failed'); setFeedback(`${file.name} uploaded and saved.`); onChanged(); }
+                     try { const form = new FormData(); form.set('file', file); form.set('kind', kind); form.set('gradeId', gradeId); const response = await fetch(`/api/scm/housekeeping/files/${audit.id}/upload`, { method: 'POST', body: form }); const body = await response.json(); if (!response.ok) throw new Error(body.message ?? 'Photo upload failed'); setFeedback(`${file.name} uploaded and saved.`); onChanged(); }
                     catch (e) { setError(e instanceof Error ? e.message : 'Upload failed. Reload before retrying.'); } finally { setBusy(false); }
                 }} />{kind === 'Signature' && <p className="text-xs text-muted-foreground">Choose an image of the signature. This does not capture or certify an electronic signature.</p>}
             </div>}
