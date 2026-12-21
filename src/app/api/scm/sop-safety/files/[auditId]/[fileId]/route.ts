@@ -29,17 +29,23 @@ async function boundedBytes(response: Response, limit: number) {
 async function handle(req: NextRequest, context: { params: Promise<{ auditId: string; fileId: string }> }) {
     const { auditId, fileId } = await context.params;
     const uploading = req.method === 'POST';
+    const removing = req.method === 'DELETE';
     if (!/^[1-9]\d*$/.test(auditId) || (uploading ? fileId !== 'upload' : !/^[1-9]\d*$/.test(fileId))) return error('Invalid file resource.', 404);
     if (req.nextUrl.search) return error('File requests do not accept query parameters.', 400);
-    if (uploading && !isSameOriginRequest(req)) return error('Cross-origin upload denied.', 403);
+    if ((uploading || removing) && !isSameOriginRequest(req)) return error('Cross-origin file mutation denied.', 403);
     let uploadedId: string | undefined;
     try {
         const { fetchSop, requireCapability } = await authorizeSop(req);
-        requireCapability(uploading ? 'inspect' : 'readAudits');
+        requireCapability(uploading || removing ? 'inspect' : 'readAudits');
         const access = await fetchSop(`/api/sop-safety/audits/${auditId}`);
         if (!access.ok) return error('SOP denied audit access.', access.status);
         const parsed = auditDetailSchema.safeParse(await access.json());
         if (!parsed.success || parsed.data.audit.id !== Number(auditId)) return error('Audit response needs verification before file access.', 502);
+        if (removing) {
+            const response = await fetchSop(`/api/sop-safety/audits/${auditId}/attachments/${fileId}`, { method: 'DELETE' });
+            if (!response.ok) return error('Attachment removal was rejected.', response.status);
+            return new NextResponse(null, { status: 204, headers });
+        }
         const directus = process.env.NEXT_PUBLIC_API_BASE_URL;
         const fileToken = process.env.DIRECTUS_STATIC_TOKEN;
         if (!directus || !fileToken) return error('Directus file infrastructure is not configured.', 503);
@@ -98,3 +104,4 @@ async function handle(req: NextRequest, context: { params: Promise<{ auditId: st
 }
 export const GET = handle;
 export const POST = handle;
+export const DELETE = handle;
