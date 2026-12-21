@@ -9,6 +9,7 @@ export const accessSchema = z.object({ userId: z.number().int().positive(), auth
     eligibleWarehouseIds: z.array(z.number().int().positive()), persistence: z.literal('NOT_VERIFIED') });
 export type AccessInfo = z.infer<typeof accessSchema>;
 export const warehouseListSchema = z.array(z.object({ id: z.number().int().positive(), branch_name: z.string(), branch_code: z.string(), isActive: z.union([z.literal(1), z.literal(true)]) }));
+export const userLookupSchema = z.array(z.object({ user_id: z.number().int().positive(), user_fname: z.string().nullish(), user_lname: z.string().nullish(), user_email: z.string().nullish() }));
 export const scheduleViewSchema = z.object({
     id: z.number().int().positive(), reference: z.string(), branchId: z.number().int().positive(), warehouse: z.string(),
     inspectorId: z.number().int().positive().nullable(), localDate: z.string(), startsAt: z.string(), endsAt: z.string(), deadline: z.string(),

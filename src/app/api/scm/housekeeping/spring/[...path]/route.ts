@@ -28,7 +28,7 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     let query: URLSearchParams;
     try { query = springHousekeepingQuery(path.join('/'), req.nextUrl.searchParams); }
     catch (e) { return error(e instanceof Error ? e.message : 'Invalid filters.', 400); }
-    const base = process.env.SPRING_API_BASE_URL;
+    const base = process.env.SPRING_API_BASE_URL?.replace(/\/api\/?$/, '');
     if (!base) return error('The audit service is not configured. Contact support.', 503);
     let payload: unknown;
     if (method !== 'GET') {

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { COOKIE_NAME } from '@/lib/auth-utils';
 import { normalizePhoto } from '@/modules/supply-chain-management/housekeeping/server/image-processing';
-import { attachmentRow, auditRow } from '@/modules/supply-chain-management/housekeeping/spring/workflow';
+import { attachmentRow, auditRow, gradeRow } from '@/modules/supply-chain-management/housekeeping/spring/workflow';
 import { authorizeHousekeeping, authorizeChecker, checkerError } from '@/modules/supply-chain-management/housekeeping/checker/server/access';
 import { isSameOriginRequest } from '@/modules/supply-chain-management/housekeeping/server/security';
 export const runtime = 'nodejs';
@@ -23,21 +23,26 @@ async function handle(req: NextRequest, context: { params: Promise<{ auditId: st
     const token = req.cookies.get(COOKIE_NAME)?.value;
     if (!token) return failure('Sign in to access Housekeeping photos.', 401);
     const { auditId, fileId } = await context.params;
-    if (!/^[1-9]\d*$/.test(auditId) || (req.method === 'GET' ? !/^[1-9]\d*$/.test(fileId) : fileId !== 'upload')) return failure('Invalid resource.', 404);
-    if (req.method === 'POST' && !isSameOriginRequest(req)) return failure('Cross-origin upload denied.', 403);
+    if (!/^[1-9]\d*$/.test(auditId) || (req.method === 'POST' ? fileId !== 'upload' : !/^[1-9]\d*$/.test(fileId))) return failure('Invalid resource.', 404);
+    if ((req.method === 'POST' || req.method === 'DELETE') && !isSameOriginRequest(req)) return failure('Cross-origin file mutation denied.', 403);
     const spring = process.env.SPRING_API_BASE_URL, directus = process.env.NEXT_PUBLIC_API_BASE_URL, fileToken = process.env.DIRECTUS_STATIC_TOKEN;
     if (!spring || !directus || !fileToken) return failure('File services are not configured.', 503);
     const options = { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' as const, redirect: 'manual' as const, signal: AbortSignal.timeout(20000) };
     let uploadedId: string | undefined;
     try {
         const roleAccess = await authorizeHousekeeping(req);
-        if (req.method === 'POST') roleAccess.requireRole('auditor');
+        if (req.method === 'POST' || req.method === 'DELETE') roleAccess.requireRole('auditor');
         else roleAccess.requireRole('auditor', 'checker', 'scheduler');
         const access = await fetch(`${spring.replace(/\/$/, '')}/api/housekeeping/audits/${auditId}`, options);
         if (!access.ok) return failure('Audit access was denied or the audit is unavailable.', access.status >= 300 && access.status < 400 ? 502 : access.status);
         const detail: unknown = await access.json();
         const parsed = z.object({ audit: auditRow }).safeParse(detail);
         if (!parsed.success || parsed.data.audit.id !== Number(auditId)) return failure('Unexpected audit response.', 502);
+        if (req.method === 'DELETE') {
+            const removed = await fetch(`${spring.replace(/\/$/, '')}/api/housekeeping/attachments/${fileId}`, { ...options, method: 'DELETE' });
+            if (!removed.ok) return failure('Attachment removal was rejected.', removed.status);
+            return new NextResponse(null, { status: 204, headers: noStore });
+        }
         if (req.method === 'GET' && !roleAccess.roles.some(role => role === 'auditor' || role === 'scheduler')) {
             const checker = await authorizeChecker(req); checker.requireWarehouse(parsed.data.audit.branchId);
             if (parsed.data.audit.status !== 'Submitted') return failure('Checker evidence is available only for submitted audits.', 403);
@@ -61,6 +66,12 @@ async function handle(req: NextRequest, context: { params: Promise<{ auditId: st
         if (Number(req.headers.get('content-length') ?? 0) > 9 * 1024 * 1024) return failure('Photo exceeds upload limit.', 413);
         const form = await req.formData(); const file = form.get('file');
         const kind = z.enum(['Before', 'After', 'Evidence', 'Signature']).safeParse(form.get('kind') ?? 'Evidence');
+        const gradeId = z.coerce.number().int().positive().safeParse(form.get('gradeId'));
+        if (form.has('gradeId')) {
+            const grades = z.object({ grades: z.array(gradeRow) }).safeParse(detail);
+            if (!grades.success) return failure('Unexpected audit grades response.', 502);
+            if (!gradeId.success || !grades.data.grades.some(grade => grade.id === gradeId.data)) return failure('Grade does not belong to this audit.', 400);
+        }
         if (!kind.success) return failure('Choose a valid attachment kind.', 400);
         if (!(file instanceof File) || file.size > 8 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return failure('Use a JPEG, PNG or WebP up to 8 MB.', 400);
         let bytes: Buffer;
@@ -73,7 +84,7 @@ async function handle(req: NextRequest, context: { params: Promise<{ auditId: st
         const stored = z.object({ data: z.object({ id: z.uuid() }) }).safeParse(await uploaded.json());
         if (!stored.success) return failure('Unexpected upload response. Check file storage before retrying.', 502);
         uploadedId = stored.data.data.id;
-        const linked = await fetch(`${spring.replace(/\/$/, '')}/api/housekeeping/audits/${auditId}/attachments`, { ...options, method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ directusFileId: stored.data.data.id, kind: kind.data, fileName: name, mimeType: 'image/jpeg', fileSize: bytes.length }) });
+        const linked = await fetch(`${spring.replace(/\/$/, '')}/api/housekeeping/audits/${auditId}/attachments`, { ...options, method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ directusFileId: stored.data.data.id, kind: kind.data, ...(gradeId.success ? { gradeId: gradeId.data } : {}), fileName: name, mimeType: 'image/jpeg', fileSize: bytes.length }) });
         if (!linked.ok) {
             // Do not delete an uncertain reference after a timeout/failure. Surface UUID for reconciliation.
             return failure(`Photo stored as ${stored.data.data.id}, but its audit link was not confirmed. Reload attachments before retrying; retain this UUID for administrator reconciliation.`, 502);
@@ -86,3 +97,4 @@ async function handle(req: NextRequest, context: { params: Promise<{ auditId: st
 }
 export const GET = handle;
 export const POST = handle;
+export const DELETE = handle;

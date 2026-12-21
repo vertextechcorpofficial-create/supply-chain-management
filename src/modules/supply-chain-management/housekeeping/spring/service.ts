@@ -3,7 +3,10 @@ export type SpringReadPath = SpringResource | `checklists/${number}` | `audits/$
 
 export async function readSpringHousekeeping(resource: SpringReadPath, query = new URLSearchParams(), signal?: AbortSignal): Promise<unknown> {
     const response = await fetch(`/api/scm/housekeeping/spring/${resource}?${query}`, { cache: 'no-store', signal });
-    const body: unknown = await response.json();
+    const text = await response.text();
+    let body: unknown;
+    try { body = text ? JSON.parse(text) : null; }
+    catch { throw new Error(response.status === 404 ? 'The Housekeeping service route was not found. Verify SPRING_API_BASE_URL points to the ERP Spring backend.' : 'The Housekeeping service returned an invalid response.'); }
     if (!response.ok) {
         const message = typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string' ? body.message : 'Housekeeping request failed.';
         throw new Error(message);

@@ -29,17 +29,37 @@ async function boundedBytes(response: Response, limit: number) {
 async function handle(req: NextRequest, context: { params: Promise<{ auditId: string; fileId: string }> }) {
     const { auditId, fileId } = await context.params;
     const uploading = req.method === 'POST';
+    const removing = req.method === 'DELETE';
     if (!/^[1-9]\d*$/.test(auditId) || (uploading ? fileId !== 'upload' : !/^[1-9]\d*$/.test(fileId))) return error('Invalid file resource.', 404);
     if (req.nextUrl.search) return error('File requests do not accept query parameters.', 400);
-    if (uploading && !isSameOriginRequest(req)) return error('Cross-origin upload denied.', 403);
+    if ((uploading || removing) && !isSameOriginRequest(req)) return error('Cross-origin file mutation denied.', 403);
     let uploadedId: string | undefined;
     try {
         const { fetchSop, requireCapability } = await authorizeSop(req);
-        requireCapability(uploading ? 'inspect' : 'readAudits');
+        requireCapability(uploading || removing ? 'inspect' : 'readAudits');
         const access = await fetchSop(`/api/sop-safety/audits/${auditId}`);
         if (!access.ok) return error('SOP denied audit access.', access.status);
         const parsed = auditDetailSchema.safeParse(await access.json());
         if (!parsed.success || parsed.data.audit.id !== Number(auditId)) return error('Audit response needs verification before file access.', 502);
+        if (removing) {
+            const listed = await fetchSop(`/api/sop-safety/audits/${auditId}/attachments`);
+            if (!listed.ok) return error('Unable to verify attachment ownership.', listed.status);
+            const files = z.array(attachmentSchema).safeParse(await listed.json());
+            if (!files.success) return error('Attachment response needs verification.', 502);
+            const file = files.data.find(row => row.id === Number(fileId));
+            if (!file) return error('Attachment does not belong to this audit.', 404);
+            if (parsed.data.audit.status !== 'Draft') {
+                if (parsed.data.audit.status === 'Cancelled' || !file.correctiveActionId) return error('Question attachments are locked after submission.', 409);
+                const result = await fetchSop(`/api/sop-safety/audits/${auditId}/corrective-actions`);
+                if (!result.ok) return error('Unable to verify corrective action.', result.status);
+                const actions = z.array(actionSchema).safeParse(await result.json());
+                if (!actions.success) return error('Corrective action response needs verification.', 502);
+                if (!actions.data.some(action => action.id === file.correctiveActionId && action.status === 'Open')) return error('This attachment is locked.', 409);
+            }
+            const response = await fetchSop(`/api/sop-safety/attachments/${fileId}`, { method: 'DELETE' });
+            if (!response.ok) return error('Attachment removal was rejected.', response.status);
+            return new NextResponse(null, { status: 204, headers });
+        }
         const directus = process.env.NEXT_PUBLIC_API_BASE_URL;
         const fileToken = process.env.DIRECTUS_STATIC_TOKEN;
         if (!directus || !fileToken) return error('Directus file infrastructure is not configured.', 503);
@@ -70,6 +90,7 @@ async function handle(req: NextRequest, context: { params: Promise<{ auditId: st
         if (!(file instanceof File) || file.size > 8 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return error('Choose JPEG, PNG or WebP up to 8 MB.', 400);
         const links = { ...(form.has('gradeId') ? { gradeId: Number(form.get('gradeId')) } : {}), ...(form.has('correctiveActionId') ? { correctiveActionId: Number(form.get('correctiveActionId')) } : {}) };
         if (links.gradeId !== undefined && !parsed.data.grades.some(grade => grade.id === links.gradeId)) return error('Grade does not belong to this audit.', 400);
+        if (links.gradeId !== undefined && links.correctiveActionId === undefined && parsed.data.audit.status !== 'Draft') return error('Question attachments are locked after submission.', 409);
         if (links.correctiveActionId !== undefined) {
             const response = await fetchSop(`/api/sop-safety/audits/${auditId}/corrective-actions`);
             if (!response.ok) return error('Unable to verify linked corrective action.', response.status);
@@ -98,3 +119,4 @@ async function handle(req: NextRequest, context: { params: Promise<{ auditId: st
 }
 export const GET = handle;
 export const POST = handle;
+export const DELETE = handle;

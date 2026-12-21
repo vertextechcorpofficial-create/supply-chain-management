@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import { CheckCircle2, ClipboardList, Clock3, FilePenLine, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -39,6 +40,8 @@ export function OverviewPanel({ branch, branches, onStartAuditDate }: { branch: 
         }));
         return Object.fromEntries(entries) as Record<(typeof outcomes)[number], number>;
     });
+    const latestAudits = useSopResource(`latest-audits:${branch}`, signal => readSop('audits', pageSchema('audits', auditSchema), new URLSearchParams({ ...(branch !== 'ALL' ? { branchId: branch } : {}), page: '1', pageSize: '5' }), signal));
+    const nextSchedules = useSopResource(`next-schedules:${branch}`, signal => readSop('schedules', pageSchema('schedules', scheduleSchema), new URLSearchParams({ ...(branch !== 'ALL' ? { branchId: branch } : {}), outcome: 'Upcoming', page: '1', pageSize: '5' }), signal));
     const score = kpi.data;
     const metrics = [
         { label: 'Compliance', value: score ? score.scorePercent === null ? 'No data' : `${score.scorePercent.toFixed(2)}%` : '—', icon: ShieldCheck, color: 'text-primary', detail: 'Submitted audits', loading: kpi.loading },
@@ -48,7 +51,7 @@ export function OverviewPanel({ branch, branches, onStartAuditDate }: { branch: 
         { label: 'Open actions', value: counts.data?.open?.toLocaleString(), icon: Wrench, color: 'text-orange-600 dark:text-orange-400', detail: 'Across all dates', loading: counts.loading },
     ];
     return <div className="space-y-4">
-        <SchedulesPanel branch={branch} branches={branches} recurringOnly onStartAuditDate={onStartAuditDate} />
+        {access.inspect || access.managePlanning ? <SchedulesPanel branch={branch} branches={branches} recurringOnly onStartAuditDate={onStartAuditDate} /> : <div className="space-y-3"><Card><CardContent className="space-y-3 p-4"><div><h3 className="text-sm font-semibold">Latest audit results</h3><p className="text-xs text-muted-foreground">Read-only compliance results for the selected warehouse.</p></div><div className="grid gap-2 sm:grid-cols-2">{(latestAudits.data?.audits ?? []).map(audit => <div key={audit.id} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"><div><p className="font-medium">{audit.auditNo}</p><p className="text-xs text-muted-foreground">{audit.auditDate} · {audit.checklistName}</p></div><div className="flex items-center gap-2"><span className="font-semibold">{audit.scorePercent == null ? 'No score' : `${audit.scorePercent.toFixed(2)}%`}</span>{audit.scorePercent != null && <Button asChild size="sm" variant="outline"><Link href={`/scm/sop-safety/viewer/audits/${audit.id}`}>View</Link></Button>}</div></div>)}{!latestAudits.loading && !latestAudits.data?.audits?.length && <p className="text-sm text-muted-foreground">No submitted audit results.</p>}</div></CardContent></Card><Card><CardContent className="flex items-center justify-between gap-3 p-4"><div><h3 className="text-sm font-semibold">Upcoming audit</h3><p className="text-xs text-muted-foreground">Next scheduled inspection date.</p></div><span className="text-sm font-semibold">{nextSchedules.data?.schedules?.[0]?.scheduledDate ?? 'No upcoming audit'}</span></CardContent></Card></div>}
         <SopFilterToolbar><div className="w-full sm:w-60 flex items-center gap-2"><span className="text-sm font-medium text-muted-foreground">Warehouse</span><span className="inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-medium text-foreground border-transparent bg-muted">CENTRAL WAREHOUSE (#278)</span></div><ReportingPeriod from={from} to={to} onFrom={setFrom} onTo={setTo} /><Button size="sm" variant="outline" className="h-9 sm:ml-auto" disabled={kpi.loading || counts.loading || scheduleCounts.loading} onClick={() => { kpi.reload(); counts.reload(); scheduleCounts.reload(); }}><RefreshCw className="mr-2 size-3.5" />Refresh</Button></SopFilterToolbar>
         <SopError error={kpi.error} retry={kpi.reload} /><SopError error={counts.error} retry={counts.reload} />
         {access.roles.includes('VIEWER') && <section className="space-y-3 rounded-xl border border-amber-300 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20" aria-label="Open corrective cases"><div className="flex items-center gap-2"><Wrench className="size-5 text-amber-700 dark:text-amber-400" /><h2 className="text-base font-semibold">Open cases requiring attention</h2></div><p className="text-xs text-muted-foreground">Open corrective actions for the selected warehouse, across all dates. Overdue due dates are highlighted below.</p><CorrectiveActions key={branch} branch={branch} openOnly onChanged={counts.reload} /></section>}
