@@ -1,0 +1,36 @@
+.printSheet {
+  display: none;
+}
+
+@media print {
+  @page { size: A4 portrait; margin: 12mm; }
+  :global(body[data-paper-audit-print="true"]) > * { visibility: hidden !important; }
+  :global(body[data-paper-audit-print="true"]) .printSheet,
+  :global(body[data-paper-audit-print="true"]) .printSheet * { visibility: visible !important; }
+  :global(body[data-paper-audit-print="true"]) .printSheet {
+    display: block !important;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    color: #111;
+    background: #fff;
+    font-family: Arial, sans-serif;
+    font-size: 9pt;
+  }
+  .printHeader { display: flex; justify-content: space-between; gap: 16px; border-bottom: 2px solid #111; padding-bottom: 10px; }
+  .printHeader h1 { margin: 0 0 4px; font-size: 16pt; }
+  .printHeader p, .printMeta p { margin: 2px 0; }
+  .printKicker { font-size: 8pt; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+  .printMeta { min-width: 190px; font-size: 8pt; }
+  .printScale { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; padding: 6px; border: 1px solid #999; }
+  .printSheet table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .printSheet th, .printSheet td { border: 1px solid #777; padding: 5px; vertical-align: top; text-align: left; }
+  .printSheet th { background: #eee; font-size: 8pt; }
+  .number { width: 28px; text-align: center !important; }
+  .weight { width: 48px; text-align: center !important; }
+  .grade { width: 145px; }
+  .gradeBox { display: inline-block; min-width: 21px; margin: 1px; padding: 3px 1px; border: 1px solid #777; text-align: center; font-size: 7pt; }
+  .remarks { min-height: 30px; }
+  .printSheet tr { break-inside: avoid; }
+  .printFooter { margin-top: 12px; font-size: 8pt; font-style: italic; }
+}

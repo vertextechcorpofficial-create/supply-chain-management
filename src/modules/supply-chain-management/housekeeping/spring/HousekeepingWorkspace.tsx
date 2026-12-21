@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { z } from 'zod';
 import { CalendarDays, ClipboardCheck, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -12,8 +12,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Calendar } from '@/components/ui/calendar';
 import { Skeleton } from '@/components/ui/skeleton';
-import { dummyWarehouses, springChecklistListSchema, springKpiSchema, type SpringChecklist } from './contracts';
-import { readSpringHousekeeping, writeSpringHousekeeping } from './service';
+import { dummyWarehouses, springChecklistDetailSchema, springChecklistListSchema, springKpiSchema, type SpringChecklist } from './contracts';
+import { readSpringHousekeeping, springGradePayload, writeSpringHousekeeping } from './service';
 import { auditRow, scheduleRow, ruleRow, parseContract, type Audit, type Schedule, type Rule } from './workflow';
 import { WorkflowForm, type FormField } from './WorkflowForm';
 import { SpringStatusBadge, springStatusKeys } from './StatusBadge';
@@ -22,6 +22,7 @@ import { statusColors } from '../shared/components/HousekeepingStatusBadge';
 import { ChecklistManager } from './ChecklistManager';
 import { weeklyDayOptions, weekdayLabel } from './weekdays';
 import { monthRange, manilaToday } from '../shared/contracts';
+import { PaperAuditDialog, type PaperAuditDraft } from '../../audit-paper/PaperAuditDialog';
 
 const pageFields = { total: z.number().int().nonnegative(), page: z.number().int().positive(), pageSize: z.number().int().positive() };
 const outcomes = ['Upcoming', 'Due', 'Done', 'Done late', 'Missed', 'Cancelled'] as const;
@@ -56,11 +57,23 @@ export function HousekeepingWorkspace({ mode }: { mode: 'auditor' | 'checker' | 
     const [view, setView] = useState('table');
     const [day, setDay] = useState<Date>();
     const [manageChecklist, setManageChecklist] = useState(false);
+    const [paperMode, setPaperMode] = useState<'scan' | 'print' | null>(null);
     const [form, setForm] = useState<{ title: string; description: string; fields: FormField[]; initial?: Record<string, string>; save: (v: Record<string, string>) => Promise<void> }>();
     const requestKey = `${branch}:${month}:${page}:${status}:${mode}:${version}`;
     const isAuditorOrChecker = mode === 'auditor' || mode === 'checker';
     const loading = settledKey !== requestKey;
     const reload = () => setVersion(v => v + 1);
+    const loadPaperChecklist = useCallback(async (id: number, signal?: AbortSignal) => {
+        const result = parseContract(springChecklistDetailSchema, await readSpringHousekeeping(`checklists/${id}`, new URLSearchParams(), signal));
+        return { ...result.checklist, items: result.items.filter(item => item.active) };
+    }, []);
+    const createPaperDraft = useCallback(async (draft: PaperAuditDraft) => {
+        const result = await writeSpringHousekeeping('audits', 'POST', { branchId: dummyWarehouses[0].id, checklistId: draft.checklistId, auditDate: draft.auditDate, area: draft.area, remarks: draft.remarks });
+        const id = createdAuditId(result);
+        if (draft.answers.length) await writeSpringHousekeeping(`audits/${id}/grades`, 'PUT', springGradePayload(draft.answers.map(answer => ({ itemId: answer.itemId, grade: answer.grade, remarks: answer.remarks })), draft.maxGrade));
+        setVersion(value => value + 1);
+        return { id };
+    }, []);
     useEffect(() => {
         const controller = new AbortController();
         const fetchData = async () => {
@@ -219,7 +232,8 @@ export function HousekeepingWorkspace({ mode }: { mode: 'auditor' | 'checker' | 
         {!loading && error && <Alert variant="destructive"><AlertDescription>{error} <Button variant="outline" size="sm" onClick={reload}>Retry</Button></AlertDescription></Alert>}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">{[{ label: '5S quality score', value: kpi?.scorePercent == null ? 'No data' : `${kpi.scorePercent.toFixed(2)}%`, color: 'COMPLETED' as const }, ...outcomes.map(outcome => ({ label: outcome, value: String(kpi?.schedule[({ Upcoming: 'upcoming', Due: 'due', Done: 'done', 'Done late': 'doneLate', Missed: 'missed', Cancelled: 'cancelled' } as const)[outcome]] ?? 0), color: outcomeStyle[outcome] }))].map(card => <Card key={card.label}><CardHeader className="px-3 py-2"><CardTitle className="text-xs font-medium text-muted-foreground">{card.label}</CardTitle></CardHeader><CardContent className="px-3 pb-3">{loading ? <Skeleton className="h-7 w-12" /> : <p className={`inline-block rounded-md border px-2 text-xl font-semibold ${statusColors[card.color]}`}>{canShow ? card.value : '—'}</p>}</CardContent></Card>)}</div>
         {canShow && kpi && <p className="text-sm text-muted-foreground">Audits done: {kpi.schedule.done + kpi.schedule.doneLate} of {kpi.schedule.counted} settled · {kpi.schedule.donePercent == null ? 'No settled schedules' : `${kpi.schedule.donePercent.toFixed(2)}% completion`} · {kpi.audits} submitted audits{ kpi.scorePercent === null && kpi.schedule.counted > 0 ? ' · Not audited' : ''}</p>}
-        <Card><CardHeader><CardTitle className="text-base">{isAuditorOrChecker ? 'Audits and saved results' : 'Warehouse schedules'}</CardTitle></CardHeader><CardContent className="space-y-4">
+         {mode === 'auditor' && <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!canShow || !available.length} onClick={() => setPaperMode('scan')}>Scan Paper Audit</Button><Button variant="outline" disabled={!canShow || !available.length} onClick={() => setPaperMode('print')}>Print Checklist</Button></div>}
+         <Card><CardHeader><CardTitle className="text-base">{isAuditorOrChecker ? 'Audits and saved results' : 'Warehouse schedules'}</CardTitle></CardHeader><CardContent className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><div className="flex items-center gap-2"><Label htmlFor="hk-warehouse" className="text-xs">Warehouse</Label><span className="inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-medium text-foreground border-transparent bg-muted">CENTRAL WAREHOUSE (#278)</span></div><div><Label htmlFor="hk-month">Month</Label><Input id="hk-month" type="month" value={month} onChange={e => { setMonth(e.target.value); changeScope(); }} /></div><div><Label htmlFor="hk-status">{isAuditorOrChecker ? 'Audit status' : 'Schedule outcome'}</Label><Select value={status} onValueChange={v => { setStatus(v); setPage(1); }}><SelectTrigger id="hk-status" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="ALL">All</SelectItem>{(isAuditorOrChecker ? ['Draft', 'Submitted', 'Cancelled'] : outcomes).map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent></Select></div><div><Label htmlFor="hk-search">Search current page</Label><Input id="hk-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Reference, date, area…" /></div></div>
             <div className="flex flex-wrap gap-2">{isAuditorOrChecker ? <><Button disabled={!canShow || !available.length} onClick={() => setForm({ title: 'Start Housekeeping audit', description: 'Creates a draft with you recorded as auditor. Early audits do not fulfil future planned dates.', fields: [{ name: 'checklistId', label: 'Checklist', type: 'select', required: true, options: available.map(c => ({ value: String(c.id), label: `${c.name} · ${c.frequency} · max ${c.maxGrade}` })) }, { name: 'auditDate', label: 'Audit date', type: 'date', required: true }, { name: 'area', label: 'Area / zone' }, { name: 'remarks', label: 'General remarks', type: 'textarea' }], initial: { auditDate: manilaToday(), checklistId: String(available[0].id) }, save: async v => { const result = await writeSpringHousekeeping('audits', 'POST', { branchId: Number(branch), checklistId: Number(v.checklistId), auditDate: v.auditDate, area: v.area || '', remarks: v.remarks || '' }); reload(); setSelected(createdAuditId(result)); } })}>Start audit</Button></> : <><Button disabled={!canShow} onClick={() => setForm({ title: 'Create repeating plan', description: 'Choose a weekly weekday or monthly day. Future dates are generated automatically; conflicting dates are rejected.', fields: ruleFields, initial: { frequency: 'Weekly', weekday: '1', startDate: manilaToday() }, save: async v => { await writeSpringHousekeeping('schedule-rules', 'POST', ruleBody(Number(branch), v)); reload(); } })}>Create plan</Button><Button variant="outline" disabled={!canShow} onClick={() => setForm({ title: 'Add one-off date', description: 'Date must be after today. One planned audit per warehouse per day.', fields: [{ name: 'scheduledDate', label: 'Scheduled date', type: 'date', required: true }], save: async v => { if (v.scheduledDate <= manilaToday()) throw new Error('Choose a date after today (Manila).'); await writeSpringHousekeeping(`schedules`, 'POST', { branchId: Number(branch), scheduledDate: v.scheduledDate }); reload(); } })}>Add one-off date</Button><Button variant="outline" onClick={() => setManageChecklist(true)}>Manage checklists</Button></>}</div>
             {isAuditorOrChecker && <Tabs value={view} onValueChange={setView}><TabsList><TabsTrigger value="table">Table</TabsTrigger><TabsTrigger value="calendar">Calendar</TabsTrigger></TabsList></Tabs>}
@@ -227,8 +241,9 @@ export function HousekeepingWorkspace({ mode }: { mode: 'auditor' | 'checker' | 
             {loading ? <Skeleton className="h-48 w-full" /> : canShow && (isAuditorOrChecker ? auditorTable : schedulerTable)}
             {canShow && <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><p>{total} records · Page {page} of {Math.max(1, Math.ceil(total / 25))}</p><div className="flex gap-2"><Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setPage(p => p - 1); setDay(undefined); }}>Previous</Button><Button size="sm" variant="outline" disabled={page * 25 >= total} onClick={() => { setPage(p => p + 1); setDay(undefined); }}>Next</Button></div></div>}
         </CardContent></Card>
-        {selected !== null && <AuditDialog key={selected} id={selected} onClose={() => { setSelected(null); reload(); }} onChanged={reload} />}
-        {form && <WorkflowForm title={form.title} description={form.description} fields={form.fields} initial={form.initial} onSave={form.save} onClose={() => setForm(undefined)} />}
+         {selected !== null && <AuditDialog key={selected} id={selected} onClose={() => { setSelected(null); reload(); }} onChanged={reload} />}
+         {mode === 'auditor' && paperMode && <PaperAuditDialog key={paperMode} open initialMode={paperMode} initialDate={manilaToday()} scopeLabel="CENTRAL WAREHOUSE (#278)" checklistSummaries={available} loadChecklist={loadPaperChecklist} onCreateDraft={createPaperDraft} onDraftCreated={id => setSelected(id)} onClose={() => setPaperMode(null)} />}
+         {form && <WorkflowForm title={form.title} description={form.description} fields={form.fields} initial={form.initial} onSave={form.save} onClose={() => setForm(undefined)} />}
         {manageChecklist && <ChecklistManager onClose={() => { setManageChecklist(false); reload(); }} />}
     </div>;
 }
