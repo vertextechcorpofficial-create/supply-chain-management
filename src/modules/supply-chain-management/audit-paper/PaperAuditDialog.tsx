@@ -183,12 +183,16 @@ export function PaperAuditDialog({
             return;
         }
         setError('');
+        if (scanFiles.length !== 1) {
+            setError('Automatic recognition supports one complete page only. Remove extra images; multipage question mapping is not supported.');
+            return;
+        }
         try {
             const detected: Record<number, OmrAnswer> = {};
-            for (const file of scanFiles) for (const answer of await recognizePaperPage(file, detail.items, detail.maxGrade)) detected[answer.itemId] = answer;
+            for (const answer of await recognizePaperPage(scanFiles[0], detail.items, detail.maxGrade)) detected[answer.itemId] = answer;
             setRecognition(detected);
             setAnswers(current => Object.fromEntries(detail.items.map(item => [item.id, { ...current[item.id], itemId: item.id, grade: detected[item.id]?.grade, remarks: current[item.id]?.remarks ?? '' }])) as Record<number, PaperAuditAnswer>);
-        } catch (cause) { setError(cause instanceof Error ? cause.message : 'Automatic recognition failed.'); }
+        } catch (cause) { setRecognition({}); setError(cause instanceof Error ? cause.message : 'Automatic recognition failed.'); return; }
         setStep('recognized');
     }
 
