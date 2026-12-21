@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { useEffect, useRef, useState } from 'react';
 import { Link2, RefreshCw } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { actionSchema, attachmentSchema, type SopAudit, type SopAuditDetail } from '../schemas/response.schema';
@@ -15,7 +16,7 @@ import { useSopAccess } from './SopAccessProvider';
 import { EvidenceUpload } from './EvidenceUpload';
 import { AttachmentGallery } from './AttachmentGallery';
 
-export function AuditSupport({ audit, grades, version, disabled, onChanged, onFilesChange }: { audit: SopAudit; grades: SopAuditDetail['grades']; version: number; disabled: boolean; onChanged: () => void; onFilesChange?: (files: z.infer<typeof attachmentSchema>[]) => void }) {
+export function AuditSupport({ audit, grades, version, attachmentVersion = 0, disabled, onChanged, onFilesChange, onBusyChange, onUncertainChange }: { audit: SopAudit; grades: SopAuditDetail['grades']; version: number; attachmentVersion?: number; disabled: boolean; onChanged: () => void; onFilesChange?: (files: z.infer<typeof attachmentSchema>[]) => void; onBusyChange?: (busy: boolean) => void; onUncertainChange?: (uncertain: boolean) => void }) {
     const access = useSopAccess();
     const [form, setForm] = useState<SopForm>();
     const [kind, setKind] = useState('Evidence');
@@ -25,7 +26,7 @@ export function AuditSupport({ audit, grades, version, disabled, onChanged, onFi
     const [uploadError, setUploadError] = useState<unknown>();
     const [uncertain, setUncertain] = useState(false);
     const uploadLock = useRef(false);
-    const resource = useSopResource(`support:${audit.id}:${version}`, async signal => {
+    const resource = useSopResource(`support:${audit.id}:${version}:${attachmentVersion}`, async signal => {
         const [files, actions] = await Promise.all([readSop(`audits/${audit.id}/attachments`, z.array(attachmentSchema), undefined, signal), readSop(`audits/${audit.id}/corrective-actions`, z.array(actionSchema), undefined, signal)]);
         return { files, actions };
     });
@@ -35,20 +36,30 @@ export function AuditSupport({ audit, grades, version, disabled, onChanged, onFi
     async function upload(file: File) {
         if (blocked || resource.loading || resource.error || uploadLock.current) return;
         if (file.size > 8 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setUploadError(new Error('Choose a JPEG, PNG or WebP up to 8 MB.')); return; }
-        uploadLock.current = true; setUploading(true); setUploadError(undefined);
+        uploadLock.current = true; setUploading(true); onBusyChange?.(true); setUploadError(undefined);
         try {
             const data = new FormData(); data.set('file', file); data.set('kind', kind); if (gradeId !== 'NONE') data.set('gradeId', gradeId); if (actionId !== 'NONE') data.set('correctiveActionId', actionId);
             const response = await fetch(`/api/scm/sop-safety/files/${audit.id}/upload`, { method: 'POST', body: data });
             if (!response.ok) { const body = await response.json().catch(() => ({})); throw new SopApiError(body.message ?? 'Upload failed. Refresh before trying again.', response.status, response.status >= 500); }
-            resource.reload();
-        } catch (cause) { setUploadError(cause); setUncertain(true); }
-        finally { uploadLock.current = false; setUploading(false); }
+            resource.reload(); onChanged(); toast.success('Attachment uploaded.');
+        } catch (cause) { const unknown = !(cause instanceof SopApiError) || cause.uncertain; setUploadError(cause); setUncertain(unknown); onUncertainChange?.(unknown); toast.error(cause instanceof Error ? cause.message : 'Attachment upload failed.'); }
+        finally { uploadLock.current = false; setUploading(false); onBusyChange?.(false); }
+    }
+    async function refreshAttachments() {
+        if (uploadLock.current || disabled) return;
+        uploadLock.current = true; setUploading(true); onBusyChange?.(true);
+        try {
+            await readSop(`audits/${audit.id}/attachments`, z.array(attachmentSchema));
+            setUncertain(false); onUncertainChange?.(false); setUploadError(undefined);
+            resource.reload(); onChanged();
+        } catch (cause) { setUploadError(cause); }
+        finally { uploadLock.current = false; setUploading(false); onBusyChange?.(false); }
     }
     const linkExisting = () => setForm({ title: 'Link existing file', description: 'Link a file that has already been uploaded. Enter its saved file reference and any available details.', fields: [{ name: 'directusFileId', label: 'File reference', required: true }, { name: 'fileName', label: 'Filename' }, { name: 'mimeType', label: 'File type (MIME)' }, { name: 'fileSize', label: 'File size (bytes)', type: 'number', min: 0 }], save: async values => { await sopRequest(`audits/${audit.id}/attachments`, { method: 'POST', body: { directusFileId: values.directusFileId, kind, ...(gradeId !== 'NONE' ? { gradeId: Number(gradeId) } : {}), ...(actionId !== 'NONE' ? { correctiveActionId: Number(actionId) } : {}), ...(values.fileName ? { fileName: values.fileName } : {}), ...(values.mimeType ? { mimeType: values.mimeType } : {}), ...(values.fileSize ? { fileSize: Number(values.fileSize) } : {}) } }); } });
     return <div className="space-y-4">
         <section className="rounded-xl border bg-background p-4 shadow-xs"><CorrectiveActions key={version} auditId={audit.id} cancelled={audit.status === 'Cancelled'} disabled={disabled} grades={gradeOptions} onChanged={resource.reload} /></section>
         <section className="space-y-4 rounded-xl border bg-background p-4 shadow-xs">
-            <SopSectionHeading title="Evidence & Signatures" description="Upload or link supporting evidence for this audit." count={resource.data?.files.length} actions={<Button variant="outline" size="sm" className="h-8 text-xs" disabled={uploading} onClick={() => { resource.reload(); setUncertain(false); setUploadError(undefined); }}><RefreshCw className="mr-1.5 size-3" />Refresh attachments</Button>} />
+            <SopSectionHeading title="Evidence & Signatures" description="Upload or link supporting evidence for this audit." count={resource.data?.files.length} actions={<Button variant="outline" size="sm" className="h-8 text-xs" disabled={uploading || disabled} onClick={() => void refreshAttachments()}><RefreshCw className="mr-1.5 size-3" />Refresh attachments</Button>} />
             <SopError error={resource.error} retry={resource.reload} />
             {resource.loading ? <SopLoading /> : resource.data && (resource.data.files.length ? <AttachmentGallery files={resource.data.files} auditId={audit.id} actions={resource.data.actions} grades={gradeOptions} disabled={blocked} canRemove={file => access.inspect && (audit.status === 'Draft' || !!resource.data?.actions.some(action => action.id === file.correctiveActionId && action.status === 'Open'))} onRemove={file => setForm({ title: 'Remove attachment?', description: 'This removes the file from this audit. The stored original is retained.', fields: [], save: async () => { await sopRequest(`attachments/${file.id}`, { method: 'DELETE' }); } })} /> : <SopEmptyState title="No supporting files yet" description="Evidence and signatures linked to this audit will appear here." />)}
             {access.inspect && audit.status !== 'Cancelled' && <div className="space-y-3 border-t pt-4">

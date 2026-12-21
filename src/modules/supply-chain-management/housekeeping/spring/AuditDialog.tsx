@@ -17,12 +17,14 @@ import { ScoringLegend } from './ScoringLegend';
 export function AuditDialog({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: () => void }) {
     const [detail, setDetail] = useState<AuditDetail>();
     const [answers, setAnswers] = useState<ReturnType<typeof editableItems>>([]);
-    const [attachmentGradeIds, setAttachmentGradeIds] = useState<number[]>([]);
     const [attachments, setAttachments] = useState<z.infer<typeof attachmentRow>[]>([]);
+    const attachmentGradeIds = attachments.flatMap(file => file.gradeId == null ? [] : [file.gradeId]);
+    const [attachmentBusy, setAttachmentBusy] = useState(false);
+    const [filesReady, setFilesReady] = useState(false);
+    const [uncertainQuestions, setUncertainQuestions] = useState<Set<number>>(new Set());
     const [attachmentVersion, setAttachmentVersion] = useState(0);
     const [supportVersion, setSupportVersion] = useState(0);
     const onFilesChange = useCallback((files: { gradeId?: number | null }[]) => {
-        setAttachmentGradeIds(Array.from(new Set(files.flatMap(file => file.gradeId == null ? [] : [file.gradeId]))));
         setAttachments(files as z.infer<typeof attachmentRow>[]);
     }, []);
     const [dirty, setDirty] = useState(false);
@@ -50,7 +52,7 @@ export function AuditDialog({ id, onClose, onChanged }: { id: number; onClose: (
         fetch(`/api/scm/housekeeping/user/${userId}`, { cache: 'no-store' }).then(response => response.ok ? response.json() : null).then(body => { if (body?.name) setAuditorName(body.name); }).catch(() => undefined);
     }, [detail?.audit.checkedBy]);
     const draft = detail?.audit.status === 'Draft';
-    const blocked = busy || loading;
+    const blocked = busy || loading || attachmentBusy || !!terminal;
     const answered = answers.filter(a => a.answered).length;
     const complete = answers.length > 0 && answered === answers.length;
     const missingAttachments = detail && draft ? answers.filter(answer => !detail.grades.some(grade => grade.itemId === answer.itemId && attachmentGradeIds.includes(grade.id))).map(answer => answer.itemId) : [];
@@ -70,7 +72,7 @@ export function AuditDialog({ id, onClose, onChanged }: { id: number; onClose: (
         if (answerRevision.current === revision) setDirty(false);
         return fresh.grades.find(grade => grade.itemId === itemId)?.id;
     };
-    const reload = () => { setAttachmentGradeIds([]); setRefresh(v => v + 1); onChanged(); };
+    const reload = () => { setAttachments([]); setFilesReady(false); setUncertainQuestions(new Set()); setRefresh(v => v + 1); onChanged(); };
     const close = () => { if (!blocked && (!dirty || window.confirm('Discard unsaved ratings?'))) onClose(); };
     async function save() {
         if (!detail || blocked) return;
@@ -82,6 +84,7 @@ export function AuditDialog({ id, onClose, onChanged }: { id: number; onClose: (
         } catch (e) { setError(e instanceof Error ? e.message : 'Draft save failed'); } finally { setBusy(false); }
     }
     function requestSubmit() {
+        if (blocked || !filesReady || uncertainQuestions.size) return;
         if (!complete) {
             setShowMissing(true); setError('Answer every criterion with a score or N/A before submitting.');
             const first = answers.find(a => !a.answered);
@@ -101,12 +104,20 @@ export function AuditDialog({ id, onClose, onChanged }: { id: number; onClose: (
         <div className="min-h-0 space-y-4 overflow-y-auto pr-1">{error && <p role="alert" className="text-sm text-destructive">{error}</p>}{!detail && loading && <Skeleton className="h-48 w-full" />}
             {detail && <>
                 {detail.audit.status === 'Submitted' && <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2"><p className="text-sm text-muted-foreground">Final persisted score</p><p className="text-xl font-semibold">{detail.audit.scorePercent == null ? 'No score' : `${detail.audit.scorePercent.toFixed(2)}%`}</p><p className="text-xs">{detail.audit.pointsEarned ?? '—'} / {detail.audit.pointsPossible ?? '—'} points</p></div>}
-                {springSections.map(section => <section key={section}><h3 className="border-b pb-1 text-sm font-semibold">{section}</h3>{answers.filter(a => a.section === section).map(answer => { const gradeId = detail.grades.find(grade => grade.itemId === answer.itemId)?.id; return <RatingCriterion key={`${id}:${refresh}:${attachmentVersion}:${answer.itemId}`} answer={answer} maximum={detail.audit.maxGrade} editable={draft} disabled={blocked} missing={showMissing && !answer.answered} missingAttachment={missingAttachments.includes(answer.itemId)} auditId={id} gradeId={gradeId} attachments={attachments.filter(file => file.gradeId === gradeId)} resolveGradeId={() => persistQuestion(answer.itemId, answer)} onAttachmentUploaded={() => { setAttachmentVersion(v => v + 1); }} onAttachmentRemoved={fileId => { const removed = attachments.find(file => file.id === fileId); setAttachments(current => current.filter(file => file.id !== fileId)); if (removed?.gradeId != null) setAttachmentGradeIds(current => current.filter(id => id !== removed.gradeId)); }} onChange={patch => { answerRevision.current += 1; setAnswers(previous => previous.map(a => a.itemId === answer.itemId ? { ...a, ...patch } : a)); setDirty(true); setError(''); }} />; })}</section>)}
+                {springSections.map(section => <section key={section}><h3 className="border-b pb-1 text-sm font-semibold">{section}</h3>{answers.filter(a => a.section === section).map(answer => {
+                    const gradeId = detail.grades.find(grade => grade.itemId === answer.itemId)?.id;
+                    return <RatingCriterion key={`${id}:${refresh}:${answer.itemId}`} answer={answer} maximum={detail.audit.maxGrade} editable={draft} disabled={blocked} missing={showMissing && !answer.answered} missingAttachment={missingAttachments.includes(answer.itemId)} auditId={id} gradeId={gradeId} attachments={attachments.filter(file => file.gradeId === gradeId)}
+                        resolveGradeId={() => persistQuestion(answer.itemId, answer)} onBusyChange={setAttachmentBusy}
+                        onUncertainChange={uncertain => setUncertainQuestions(current => { const next = new Set(current); if (uncertain) next.add(answer.itemId); else next.delete(answer.itemId); return next; })}
+                        onAttachmentUploaded={() => { setFilesReady(false); setAttachmentVersion(v => v + 1); }}
+                        onAttachmentRemoved={fileId => { setAttachments(current => current.filter(file => file.id !== fileId)); setFilesReady(false); setAttachmentVersion(v => v + 1); }}
+                        onChange={patch => { answerRevision.current += 1; setAnswers(previous => previous.map(a => a.itemId === answer.itemId ? { ...a, ...patch } : a)); setDirty(true); setError(''); }} />;
+                })}</section>)}
                  <section className="space-y-2 rounded-lg border bg-muted/20 p-3"><h3 className="text-sm font-semibold">Audit details</h3><dl className="grid gap-2 text-xs sm:grid-cols-2"><div><dt className="text-muted-foreground">Audit date</dt><dd>{detail.audit.auditDate}</dd></div><div><dt className="text-muted-foreground">Auditor</dt><dd>{detail.audit.checkedByName || auditorName}</dd></div></dl><p className="whitespace-pre-wrap text-sm text-muted-foreground">{detail.audit.remarks || 'No additional remarks provided.'}</p></section>
-                   <AuditSupport key={`${id}:${refresh}:${supportVersion}`} audit={detail.audit} grades={detail.grades} refreshKey={refresh} attachmentRefreshKey={attachmentVersion} onChanged={() => { setAttachmentGradeIds([]); setSupportVersion(v => v + 1); onChanged(); }} onFilesChange={onFilesChange} hideAttachments disabled={dirty || blocked} />
+                    <AuditSupport key={`${id}:${refresh}:${supportVersion}`} audit={detail.audit} grades={detail.grades} refreshKey={refresh} attachmentRefreshKey={attachmentVersion} onChanged={() => { setAttachments([]); setSupportVersion(v => v + 1); onChanged(); }} onFilesChange={onFilesChange} onFilesReadyChange={setFilesReady} hideAttachments disabled={dirty || blocked} />
             </>}
         </div>
-         <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t pt-3">{draft && <><Button variant="ghost" className="text-destructive hover:text-destructive" disabled={blocked} onClick={() => setTerminal('delete')}>Delete draft</Button><div className="hidden flex-1 sm:block" /><Button variant="outline" disabled={blocked || !dirty} onClick={save}>{busy ? 'Saving…' : 'Save draft'}</Button><Button disabled={blocked || dirty || !complete || missingAttachments.length > 0} onClick={requestSubmit}>Submit final audit</Button></>}{detail?.audit.status === 'Submitted' && <Button variant="outline" disabled={blocked} onClick={() => setTerminal('cancel')}>Cancel audit (reason required)</Button>}<Button variant="secondary" disabled={blocked} onClick={close}>Close</Button>{error && <Button variant="outline" disabled={dirty || busy} onClick={() => setRefresh(v => v + 1)}>Reload</Button>}</footer>
+          <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t pt-3">{draft && <><Button variant="ghost" className="text-destructive hover:text-destructive" disabled={blocked} onClick={() => setTerminal('delete')}>Delete draft</Button><div className="hidden flex-1 sm:block" /><Button variant="outline" disabled={blocked || !dirty} onClick={save}>{busy ? 'Saving…' : 'Save draft'}</Button><Button disabled={blocked || !filesReady || uncertainQuestions.size > 0 || dirty || !complete || missingAttachments.length > 0} onClick={requestSubmit}>Submit final audit</Button></>}{detail?.audit.status === 'Submitted' && <Button variant="outline" disabled={blocked} onClick={() => setTerminal('cancel')}>Cancel audit (reason required)</Button>}<Button variant="secondary" disabled={blocked} onClick={close}>Close</Button>{error && <Button variant="outline" disabled={dirty || busy} onClick={() => setRefresh(v => v + 1)}>Reload</Button>}</footer>
         {terminal && <WorkflowForm title={terminal === 'submit' ? 'Submit final audit?' : terminal === 'cancel' ? 'Cancel submitted audit?' : 'Delete draft?'} description={terminal === 'submit' ? 'Saved scores will become final. The audit automatically fulfils an eligible planned date on or before its audit date.' : 'This action cannot be undone. Cancelling a submitted audit releases its planned-date link.'} fields={terminal === 'cancel' ? [{ name: 'reason', label: 'Cancellation reason', type: 'textarea', required: true }] : []} onClose={() => setTerminal(null)} onSave={async values => {
             if (terminal === 'delete') { await writeSpringHousekeeping(`audits/${id}`, 'DELETE'); onChanged(); onClose(); }
             else { await writeSpringHousekeeping(`audits/${id}/${terminal}`, 'POST', terminal === 'cancel' ? { reason: values.reason } : {}); reload(); }
