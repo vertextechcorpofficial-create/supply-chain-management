@@ -13,6 +13,7 @@ import type { SopChecklist } from '../types';
 import { useSopAccess } from './SopAccessProvider';
 import { sopResultWorkspace } from '../permissions';
 import { SopFilterToolbar } from './SopUi';
+import { formatAuditDate } from '../date-format';
 import { Label } from '@/components/ui/label';
 
 export function AuditsPanel({ branch, checklists }: { branch: string; checklists: SopChecklist[] }) {
@@ -34,7 +35,7 @@ export function AuditsPanel({ branch, checklists }: { branch: string; checklists
             <Button className="h-9" variant="outline" size="sm" onClick={resource.reload}>Refresh audits</Button>
         </SopFilterToolbar><SopError error={resource.error} retry={resource.reload} />
          {resource.loading ? <SopLoading /> : rows && <><div className="overflow-x-auto"><Table><TableHeader><TableRow className="bg-muted/30 text-xs">{['Audit', 'Warehouse', 'Checklist', 'Date', 'Inspector', 'Status', 'Score', 'Actions'].map(label => <TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader><TableBody>
-            {rows.map(row => <TableRow key={row.id}><TableCell>{row.auditNo}</TableCell><TableCell>{row.branchName}</TableCell><TableCell>{row.checklistName}</TableCell><TableCell>{row.auditDate}</TableCell><TableCell>#{row.checkedBy}</TableCell><TableCell><SopStatus value={row.status} /></TableCell><TableCell>{row.scorePercent === null ? '—' : `${row.scorePercent.toFixed(2)}%`}</TableCell><TableCell><Button asChild size="sm" variant="outline"><Link href={`/scm/sop-safety/${sopResultWorkspace(access.roles)}/audits/${row.id}`}>View audit</Link></Button></TableCell></TableRow>)}
+            {rows.map(row => <TableRow key={row.id}><TableCell>{row.auditNo}</TableCell><TableCell>{row.branchName}</TableCell><TableCell>{row.checklistName}</TableCell><TableCell>{formatAuditDate(row.auditDate)}</TableCell><TableCell>#{row.checkedBy}</TableCell><TableCell><SopStatus value={row.status} /></TableCell><TableCell>{row.scorePercent === null ? '—' : `${row.scorePercent.toFixed(2)}%`}</TableCell><TableCell><Button asChild size="sm" variant="outline"><Link href={`/scm/sop-safety/${sopResultWorkspace(access.roles)}/audits/${row.id}`}>View audit</Link></Button></TableCell></TableRow>)}
             {!rows.length && <TableRow><TableCell colSpan={8} className="h-24 text-center text-muted-foreground">No audits match these filters.</TableCell></TableRow>}
          </TableBody></Table></div><SopPager page={page} total={Number(resource.data?.total)} onPage={setPage} /></>}
     </CardContent></Card>;

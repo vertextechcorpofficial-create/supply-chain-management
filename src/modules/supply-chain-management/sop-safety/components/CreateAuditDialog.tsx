@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getSopBranches, type Branch } from '../services/lookups';
 import { createSopAuditSchema, type CreateSopAuditInput } from '../schemas/audit.schema';
+import { formatAuditDate } from '../date-format';
 import { useCreateSopAudit } from '../hooks/useCreateSopAudit';
 import type { SopChecklist } from '../types';
 import { todayManila } from './SopShared';
@@ -48,7 +49,7 @@ export function CreateAuditDialog({ checklists, initialDate, onClose, onReviewAu
         <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl" onInteractOutside={event => { if (saving) event.preventDefault(); }} onEscapeKeyDown={event => { if (saving) event.preventDefault(); }}>
             <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12"><DialogTitle className="text-base">Create SOP audit</DialogTitle><DialogDescription className="text-xs">Start a warehouse compliance audit. You will be recorded as the inspector.</DialogDescription></DialogHeader>
             {completed && result ? <div className="space-y-3 p-5">
-                <p role="status" className="text-sm">Created {result.audit.auditNo} · {result.audit.branchName} · {result.audit.auditDate}</p>
+                <p role="status" className="text-sm">Created {result.audit.auditNo} · {result.audit.branchName} · {formatAuditDate(result.audit.auditDate)}</p>
                 <Button asChild><Link href={`/scm/sop-safety/inspector/audits/${result.audit.id}`} onClick={onClose}>Open grading workspace</Link></Button>
                 <Button variant="outline" onClick={onReviewAudits}>View compliance audits</Button>
             </div> : <form className="flex min-h-0 flex-col" onSubmit={form.handleSubmit(create)}>

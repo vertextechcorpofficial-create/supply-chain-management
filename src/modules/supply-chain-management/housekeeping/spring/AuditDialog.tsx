@@ -13,6 +13,7 @@ import { WorkflowForm } from './WorkflowForm';
 import { AuditSupport } from './AuditSupport';
 import { RatingCriterion } from './RatingCriterion';
 import { ScoringLegend } from './ScoringLegend';
+import { formatAuditDate } from '../date-format';
 
 export function AuditDialog({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: () => void }) {
     const [detail, setDetail] = useState<AuditDetail>();
@@ -113,7 +114,7 @@ export function AuditDialog({ id, onClose, onChanged }: { id: number; onClose: (
                         onAttachmentRemoved={fileId => { setAttachments(current => current.filter(file => file.id !== fileId)); setFilesReady(false); setAttachmentVersion(v => v + 1); }}
                         onChange={patch => { answerRevision.current += 1; setAnswers(previous => previous.map(a => a.itemId === answer.itemId ? { ...a, ...patch } : a)); setDirty(true); setError(''); }} />;
                 })}</section>)}
-                 <section className="space-y-2 rounded-lg border bg-muted/20 p-3"><h3 className="text-sm font-semibold">Audit details</h3><dl className="grid gap-2 text-xs sm:grid-cols-2"><div><dt className="text-muted-foreground">Audit date</dt><dd>{detail.audit.auditDate}</dd></div><div><dt className="text-muted-foreground">Auditor</dt><dd>{detail.audit.checkedByName || auditorName}</dd></div></dl><p className="whitespace-pre-wrap text-sm text-muted-foreground">{detail.audit.remarks || 'No additional remarks provided.'}</p></section>
+                 <section className="space-y-2 rounded-lg border bg-muted/20 p-3"><h3 className="text-sm font-semibold">Audit details</h3><dl className="grid gap-2 text-xs sm:grid-cols-2"><div><dt className="text-muted-foreground">Audit date</dt><dd>{formatAuditDate(detail.audit.auditDate)}</dd></div><div><dt className="text-muted-foreground">Auditor</dt><dd>{detail.audit.checkedByName || auditorName}</dd></div></dl><p className="whitespace-pre-wrap text-sm text-muted-foreground">{detail.audit.remarks || 'No additional remarks provided.'}</p></section>
                     <AuditSupport key={`${id}:${refresh}:${supportVersion}`} audit={detail.audit} grades={detail.grades} refreshKey={refresh} attachmentRefreshKey={attachmentVersion} onChanged={() => { setAttachments([]); setSupportVersion(v => v + 1); onChanged(); }} onFilesChange={onFilesChange} onFilesReadyChange={setFilesReady} hideAttachments disabled={dirty || blocked} />
             </>}
         </div>
