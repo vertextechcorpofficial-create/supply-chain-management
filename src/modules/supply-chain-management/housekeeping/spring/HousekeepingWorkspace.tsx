@@ -22,6 +22,7 @@ import { statusColors } from '../shared/components/HousekeepingStatusBadge';
 import { ChecklistManager } from './ChecklistManager';
 import { weeklyDayOptions, weekdayLabel } from './weekdays';
 import { monthRange, manilaToday } from '../shared/contracts';
+import { formatAuditDate } from '../date-format';
 import { PaperAuditDialog, type PaperAuditDraft } from '../../audit-paper/PaperAuditDialog';
 
 const pageFields = { total: z.number().int().nonnegative(), page: z.number().int().positive(), pageSize: z.number().int().positive() };
@@ -137,7 +138,7 @@ export function HousekeepingWorkspace({ mode }: { mode: 'auditor' | 'checker' | 
                         <TableRow key={a.id}>
                             <TableCell className="font-medium">{a.auditNo}</TableCell>
                             <TableCell>{warehouse?.name}<p className="text-xs text-muted-foreground">{a.area}</p></TableCell>
-                            <TableCell>{a.auditDate}</TableCell>
+                            <TableCell>{formatAuditDate(a.auditDate)}</TableCell>
                             <TableCell>{a.checkedBy ?? 'Not returned'}</TableCell>
                             <TableCell><SpringStatusBadge status={a.status} /></TableCell>
                             <TableCell>{a.scorePercent == null ? '—' : `${a.scorePercent.toFixed(2)}%`}</TableCell>
@@ -165,7 +166,7 @@ export function HousekeepingWorkspace({ mode }: { mode: 'auditor' | 'checker' | 
                     <TableBody>
                         {shownSchedules.map(s => (
                             <TableRow key={s.id}>
-                                <TableCell>{s.scheduledDate}{s.originalDate && <p className="text-xs text-muted-foreground">Originally {s.originalDate}</p>}</TableCell>
+                             <TableCell>{formatAuditDate(s.scheduledDate)}{s.originalDate && <p className="text-xs text-muted-foreground">Originally {formatAuditDate(s.originalDate)}</p>}</TableCell>
                                 <TableCell>{s.branchName}</TableCell>
                                 <TableCell><SpringStatusBadge status={s.outcome} />{s.cancelReason && <p className="text-xs text-muted-foreground">{s.cancelReason}</p>}</TableCell>
                                 <TableCell>{s.auditId ? <Button size="sm" variant="outline" onClick={() => setSelected(s.id)}>{s.auditNo || `Audit #${s.auditId}`}</Button> : 'Not fulfilled'}</TableCell>
@@ -195,7 +196,7 @@ export function HousekeepingWorkspace({ mode }: { mode: 'auditor' | 'checker' | 
                     <div key={rule.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm">
                         <div>
                             <p>{rule.frequency} · {rule.frequency === 'Weekly' ? weekdayLabel(rule.weekday) : `day ${rule.dayOfMonth}`} · {rule.active ? 'Active' : 'Disabled'}</p>
-                            <p className="text-xs text-muted-foreground">{rule.startDate} – {rule.endDate || 'No end'} · {rule.remarks}</p>
+                            <p className="text-xs text-muted-foreground">{formatAuditDate(rule.startDate)} – {rule.endDate ? formatAuditDate(rule.endDate) : 'No end'} · {rule.remarks}</p>
                         </div>
                         <div className="flex gap-2">
                             <Button variant="outline" size="sm" onClick={() => setForm({ title: 'Edit repeating plan', description: 'Changing the pattern replaces unused future dates. Human-moved dates may return to the plan pattern. Weekly plans use Monday–Friday only.', fields: ruleFields, initial: { frequency: rule.frequency, weekday: rule.weekday !== null && rule.weekday >= 1 && rule.weekday <= 5 ? String(rule.weekday) : '', dayOfMonth: String(rule.dayOfMonth ?? ''), startDate: rule.startDate, endDate: rule.endDate ?? '', remarks: rule.remarks ?? '' }, save: async v => { await writeSpringHousekeeping(`schedule-rules/${rule.id}`, 'PUT', ruleBody(Number(branch), v)); reload(); } })}>Edit</Button>
@@ -220,7 +221,7 @@ export function HousekeepingWorkspace({ mode }: { mode: 'auditor' | 'checker' | 
         const isFuture = date > today;
         return (
             <Card key={date} className="gap-0 border-amber-200 bg-white/70 py-0">
-                <CardContent className="flex items-center justify-between gap-3 p-3"><div><p className="text-sm font-semibold text-amber-950">{date}</p><p className="text-xs text-muted-foreground">{isFuture ? 'Scheduled' : 'Ready to start'}</p></div><Button size="sm" className="shrink-0" disabled={isFuture} onClick={() => openStartAuditForm(date)}>{isFuture ? 'Locked' : 'Start Audit'}</Button></CardContent>
+                <CardContent className="flex items-center justify-between gap-3 p-3"><div><p className="text-sm font-semibold text-amber-950">{formatAuditDate(date)}</p><p className="text-xs text-muted-foreground">{isFuture ? 'Scheduled' : 'Ready to start'}</p></div><Button size="sm" className="shrink-0" disabled={isFuture} onClick={() => openStartAuditForm(date)}>{isFuture ? 'Locked' : 'Start Audit'}</Button></CardContent>
             </Card>
         );
     };
