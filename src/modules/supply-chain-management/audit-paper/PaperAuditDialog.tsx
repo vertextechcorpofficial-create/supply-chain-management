@@ -275,6 +275,8 @@ export function PaperAuditDialog({
         recognitionBusy.current = true;
         try {
             setRecognizing(true);
+            setRecognition({});
+            setAnswers(current => Object.fromEntries(detail.items.map(item => [item.id, { ...current[item.id], itemId: item.id, grade: undefined, remarks: current[item.id]?.remarks ?? '' }])) as Record<number, PaperAuditAnswer>);
             console.log('[PaperAuditPaper] recognition started', { file: scanFiles[0].name, size: scanFiles[0].size, questions: detail.items.length });
             const detected: Record<number, OmrAnswer> = {};
             for (const answer of await recognizePaperPage(scanFiles[0], detail.items, detail.maxGrade)) detected[answer.itemId] = answer;
@@ -319,7 +321,7 @@ export function PaperAuditDialog({
             <DialogContent className="paper-audit-dialog-ui flex min-h-0 max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl" onInteractOutside={event => { if (saving || cameraOpen) event.preventDefault(); }} onEscapeKeyDown={event => { if (cameraOpen) { event.preventDefault(); closeCamera(); } else if (saving) event.preventDefault(); }}>
                 <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 text-left">
                     <div className="flex flex-wrap items-center gap-2"><DialogTitle className="text-base">{title}</DialogTitle><span className="rounded border bg-muted px-2 py-0.5 text-[10px] font-medium">Manual review</span></div>
-                    <DialogDescription className="text-xs">{scopeLabel} · Select the live checklist so the paper form and review use the same questions and grading scale.</DialogDescription>
+                    <DialogDescription className="text-xs">{scopeLabel} · Select the live checklist so the paper form and review use the same questions and grading scale. OMR checks answer-row count, not checklist identity. Without an authoritative QR-linked snapshot, equal-count forms cannot be distinguished; verify the printed questions before accepting grades.</DialogDescription>
                 </DialogHeader>
                  <fieldset disabled={recognizing} inert={cameraOpen} className="h-0 min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
                     {step !== 'ready' && <div className="flex flex-wrap items-center gap-2 text-xs"><Button type="button" size="sm" variant={mode === 'scan' ? 'default' : 'outline'} onClick={() => { setMode('scan'); setStep('setup'); setError(''); }}> <ScanLine className="mr-1.5 size-3.5" />Scan paper</Button><Button type="button" size="sm" variant={mode === 'print' ? 'default' : 'outline'} onClick={() => { setMode('print'); setStep('setup'); setError(''); }}><Printer className="mr-1.5 size-3.5" />Print checklist</Button></div>}

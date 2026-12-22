@@ -12,7 +12,8 @@ export async function recognizePaperPage(file: File, questions: Question[], maxi
     const sourceWidth = image.naturalWidth;
     const sourceHeight = image.naturalHeight;
     if (sourceWidth < 80 || sourceHeight < 80) throw new Error('Scan dimensions are unsupported (minimum 80 pixels per side).');
-    const scale = Math.min(1, 900 / Math.max(sourceWidth, sourceHeight));
+    // Preserve small choice boxes; bound the flood-fill's memory and CPU on large photos.
+    const scale = Math.min(1, 2400 / Math.max(sourceWidth, sourceHeight), Math.sqrt(4_000_000 / (sourceWidth * sourceHeight)));
     const width = Math.round(sourceWidth * scale);
     const height = Math.round(sourceHeight * scale);
     if (!width || !height || width * height > 24_000_000) throw new Error('Scan dimensions are unsupported (maximum 24 megapixels).');

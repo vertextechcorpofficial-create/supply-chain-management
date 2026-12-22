@@ -34,7 +34,7 @@ export function recognizePaperPixels({ width, height, data }: Raster, questions:
         const w = right - left + 1, h = bottom - top + 1;
         if (left > 0 && top > 0 && right < width - 1 && bottom < height - 1 && w >= 12 && h >= 12 && w < width / 12 && h < height / 8 && w / h > .65 && w / h < 1.5 && tail / (w * h) > .65) boxes.push({ x: left, y: top, w, h });
     }
-    if (boxes.length < Math.max(3, questions.length * count * .5)) throw unsupported();
+    if (boxes.length < Math.max(3, count * .5)) throw unsupported();
     const bw = median(boxes.map(b => b.w)), bh = median(boxes.map(b => b.h));
     const similar = boxes.filter(b => Math.abs(b.w - bw) <= bw * .15 && Math.abs(b.h - bh) <= bh * .15);
     // Full-width table rules delimit questions independently of text height and page margins.
@@ -50,7 +50,7 @@ export function recognizePaperPixels({ width, height, data }: Raster, questions:
         }
     }
     const regions = rules.slice(1).map((rule, i) => ({ top: rules[i].y, bottom: rule.y, boxes: similar.filter(b => b.y > rules[i].y && b.y + b.h < rule.y) })).filter(r => r.boxes.length >= Math.max(3, count * .5));
-    if (regions.length !== questions.length) throw unsupported();
+    if (!regions.length) throw unsupported();
     const templateX: number[] = [], templateY: number[] = [];
     for (const region of regions) for (const box of region.boxes) {
         if (!templateX.some(x => Math.abs(x - box.x) < bw * .2)) templateX.push(box.x);
@@ -59,7 +59,7 @@ export function recognizePaperPixels({ width, height, data }: Raster, questions:
     }
     templateX.sort((a, b) => a - b); templateY.sort((a, b) => a - b);
     const ordered = [...questions].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
-    return regions.map((region, index) => {
+    for (const region of regions) {
         const xs = templateX, ys = templateY.map(y => region.top + y);
         const columns = Math.min(5, count);
         if (xs.length !== columns || ys.length !== Math.ceil(count / columns)) throw unsupported();
@@ -69,6 +69,11 @@ export function recognizePaperPixels({ width, height, data }: Raster, questions:
             const column = xs.findIndex(x => Math.abs(b.x - x) < 2), row = ys.findIndex(y => Math.abs(b.y - y) < 2);
             return column < 0 || row < 0 || row * columns + column >= count;
         })) throw unsupported();
+    }
+    if (regions.length !== questions.length) throw new Error(`Question count mismatch: the scan has ${regions.length} answer rows, but the selected checklist has ${questions.length} questions. Select the matching checklist or upload its complete sheet. No grades were applied.`);
+    return regions.map((region, index) => {
+        const xs = templateX, ys = templateY.map(y => region.top + y);
+        const columns = Math.min(5, count);
         const scores = Array.from({ length: count }, (_, option) => {
             const x = xs[option % columns], y = ys[Math.floor(option / columns)];
             let dark = 0;
