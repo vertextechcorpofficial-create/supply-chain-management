@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { toast } from 'sonner';
 import styles from './PaperAuditDialog.module.css';
 import { recognizePaperPage, type OmrAnswer } from './omr';
 
@@ -93,6 +94,7 @@ export function PaperAuditDialog({
     const [error, setError] = useState('');
     const [saving, setSaving] = useState(false);
     const [recognizing, setRecognizing] = useState(false);
+    useEffect(() => { if (error) toast.error(error); }, [error]);
     const [createdId, setCreatedId] = useState<number>();
     const input = useRef<HTMLInputElement>(null);
     const cameraInput = useRef<HTMLInputElement>(null);
@@ -336,9 +338,10 @@ export function PaperAuditDialog({
 {step === 'review' && detail && <section className="space-y-3" aria-label="Manual paper audit review"><div className="rounded-lg border bg-muted/20 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-sm font-semibold">Manual question mapping</h3><p className="mt-1 text-xs text-muted-foreground">Choose one grade from 0 to {detail.maxGrade}, or N/A, for every question. {scanFiles.length} scan image{scanFiles.length === 1 ? '' : 's'} remain attached to this browser session.</p></div><span className="text-xs font-medium">{answered} / {detail.items.length} answered</span></div></div>{[...new Set(detail.items.map(item => item.section))].map(section => <div key={section} className="overflow-hidden rounded-lg border"><div className="border-b bg-muted/40 px-3 py-2 text-xs font-semibold">{section}</div><div className="divide-y">{detail.items.filter(item => item.section === section).map(item => { const answer = answers[item.id]; return <div key={item.id} className="space-y-2 p-3"><div className="flex items-start justify-between gap-3"><p className="text-sm font-medium leading-5">{item.description}</p><span className="shrink-0 text-[11px] text-muted-foreground">Weight {item.weight}</span></div><div role="group" aria-label={`Grade for ${item.description}`} className="flex flex-wrap gap-1.5">{grades.map(grade => <Button key={grade} type="button" size="sm" className="h-9 min-w-9 px-2" variant={answer?.grade === grade ? 'default' : 'outline'} aria-pressed={answer?.grade === grade} onClick={() => updateAnswer(item.id, { grade })}>{grade}</Button>)}<Button type="button" size="sm" className="h-9 px-3" variant={answer?.grade === null ? 'default' : 'outline'} aria-pressed={answer?.grade === null} onClick={() => updateAnswer(item.id, { grade: null })}>N/A</Button></div><Input aria-label={`Remark for ${item.description}`} placeholder="Optional remark" value={answer?.remarks ?? ''} onChange={event => updateAnswer(item.id, { remarks: event.target.value })} /></div>; })}</div></div>)}</section>}
                     {step === 'ready' && <div className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100"><p className="flex items-center gap-2 text-sm font-semibold"><Check className="size-4" />Manual review is ready</p><p className="text-xs">{createdId ? `Draft audit #${createdId} was created with the reviewed grades.` : onCreateDraft ? 'The reviewed values were sent to the existing draft flow.' : 'Reviewed values are held in this dialog only. No draft API was supplied.'} Scan images remain local and were not sent to a backend endpoint.</p></div>}
                 </fieldset>
-                {(error || recognizing) && <div className="shrink-0 border-t px-5 py-3">{recognizing && <p role="status">Recognizing scan. Please wait...</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}{error && mode === 'scan' && step === 'setup' && detail && scanFiles.length > 0 && <Button type="button" variant="outline" disabled={recognizing} onClick={() => { setRecognition({}); setError(''); setStep('review'); }}>Review manually without recognition</Button>}</div>}
+                 {recognizing && <div className="shrink-0 border-t px-5 py-3"><p role="status">Recognizing scan. Please wait...</p></div>}
                 <DialogFooter inert={cameraOpen} className="paper-audit-dialog-ui shrink-0 border-t bg-muted/20 px-5 py-3">
                     <Button type="button" size="sm" variant="outline" disabled={saving} onClick={onClose}>Close</Button>
+                    {error && mode === 'scan' && step === 'setup' && detail && scanFiles.length > 0 && <Button type="button" size="sm" variant="outline" disabled={recognizing} onClick={() => { setRecognition({}); setError(''); setStep('review'); }}>Review manually</Button>}
                     {step === 'setup' && detail && <>
                         <Button type="button" size="sm" variant="outline" disabled={recognizing || cameraOpen} onClick={printChecklist}><Printer className="mr-1.5 size-3.5" />{mode === 'print' ? 'Print checklist' : 'Print blank checklist'}</Button>
                         {mode === 'scan' && <Button type="button" size="sm" disabled={!scanFiles.length || !detail.items.length || loading || recognizing || cameraOpen} onClick={() => void beginReview()}>{recognizing ? 'Recognizing...' : 'Review scans'}</Button>}
