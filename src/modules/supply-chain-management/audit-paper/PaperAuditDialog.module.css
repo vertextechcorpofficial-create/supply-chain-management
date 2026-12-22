@@ -1,3 +1,22 @@
+.dialog {
+  height: 92dvh;
+  max-height: 92dvh;
+}
+
+/* Fieldsets have browser-specific intrinsic sizing; scroll a normal flex item. */
+.scrollViewport {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.fields {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+}
+
 .printSheet {
   display: none;
 }
